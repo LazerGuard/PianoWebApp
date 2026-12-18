@@ -102,6 +102,17 @@ export function SettingsPage() {
       </section>
 
       <section className="app-card">
+        <h2>Song recognition</h2>
+        <label className="app-toggle">
+          <input type="checkbox" checked={settings.autoOpenDetected ?? true} onChange={(e) => update({ autoOpenDetected: e.target.checked })} />
+          <span>
+            Open the song automatically when it's recognised
+            <small>When the app is very sure which piece you are playing (from the Library or Tasks &amp; progress), it opens it at that bar.</small>
+          </span>
+        </label>
+      </section>
+
+      <section className="app-card">
         <h2>Latency</h2>
         <p>
           Every digital piano and computer adds a small delay between pressing a key and the app hearing it. Measuring it makes the timing

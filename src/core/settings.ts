@@ -7,6 +7,7 @@ export type AppSettings = {
   aiCoaching: boolean;
   timingWindowScale: number; // 1 = default windows, >1 looser
   keyboardFallback?: boolean; // computer-keyboard input on (default true)
+  autoOpenDetected?: boolean; // open a confidently recognised song automatically (default true)
 };
 
 const KEY = 'piano-practice-settings';
