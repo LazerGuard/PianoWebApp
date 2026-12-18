@@ -7,6 +7,8 @@ import { askClaudeForPlan, buildCoachPrompt } from './ai';
 import { generateTasks, mergeRanges, parseCleanRuns, taskUsesMetronome, updateTaskProgress } from './rules';
 import { dismiss, getTasks, markDone, refreshTasksAfterSession } from './store';
 import { analyzeSession, computeBarStats } from './stats';
+import { createFollower } from '../matcher/follow';
+import type { PlayedNote, Session } from '../core/types';
 import { at, makeSession, segmented, testSong } from './testing/fixtures';
 
 const song = testSong(8);
@@ -17,7 +19,37 @@ const sess = (i: number, played = clean(), o: Parameters<typeof makeSession>[2] 
 const tasksFor = (sessions: ReturnType<typeof sess>[], existing: PracticeTask[] = []) =>
   generateTasks(song, computeBarStats(song, sessions), existing, NOW);
 
+/** A follow-mode ('free') session as the Practise page saves it. */
+function followSession(played: PlayedNote[], i = 0): Session {
+  const f = createFollower(song);
+  played.forEach((n, k) => f.onNote(n, k));
+  f.finish();
+  return {
+    id: `follow-${i}`, songId: song.id, startedAt: at(i), endedAt: at(i), played, matches: f.records(), jumps: f.jumps(),
+    settings: { mode: 'free', hands: 'both', tempoPct: Math.round((100 * (f.tempoBpm() ?? song.tempoBpm)) / song.tempoBpm) },
+  };
+}
+
 describe('stats', () => {
+  it('follow sessions: slow playing is not a hesitation, a real pause is, a jump is not', () => {
+    const slow = analyzeSession(song, followSession(clean({ tempoPct: 50, jitterMs: 15 })));
+    expect([...slow.values()].reduce((a, b) => a + b.both.hesitations, 0)).toBe(0);
+    expect(slow.get(3)!.both.accuracy).toBe(1);
+    const paused = analyzeSession(song, followSession(clean({ tempoPct: 50, hesitateBeforeMeasures: [5], hesitateMs: 2500 })));
+    expect(paused.get(5)!.both.hesitations).toBe(1);
+    expect([...paused.values()].reduce((a, b) => a + b.both.hesitations, 0)).toBe(1);
+    // bars 1-4, then (after a pause) back to bar 2
+    const a = synthPerformance(song, { toMeasure: 4, startMs: 1000 });
+    const b = synthPerformance(song, { fromMeasure: 2, toMeasure: 3, startMs: a[a.length - 1].onMs + 2500, seed: 3 });
+    const s = followSession([...a, ...b]);
+    expect(s.jumps).toEqual([expect.objectContaining({ fromMeasure: 4, toMeasure: 2 })]);
+    const jumped = analyzeSession(song, s);
+    expect([...jumped.values()].reduce((x, y) => x + y.both.hesitations, 0)).toBe(0);
+    expect(jumped.get(2)!.replays).toBe(1);
+    expect(jumped.get(2)!.both.expected).toBe(2 * song.notes.filter((n) => n.measure === 2).length);
+  });
+
+
   it('counts a clean run as 100% accurate with no hesitations', () => {
     const a = analyzeSession(song, sess(0));
     const bar = a.get(2)!;

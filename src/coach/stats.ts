@@ -94,7 +94,8 @@ export function analyzeSession(song: Song, session: Session): Map<number, Sessio
   const noteById = new Map(song.notes.map((n) => [n.id, n]));
   const hands = session.settings.hands;
   const wait = session.settings.mode === 'wait';
-  const bpm = (song.tempoBpm * session.settings.tempoPct) / 100;
+  const free = session.settings.mode === 'free';
+  let bpm = (song.tempoBpm * session.settings.tempoPct) / 100;
   const raws = new Map<string, Raw>();
   const raw = (measure: number, key: HandKey) => {
     const k = `${measure}:${key}`;
@@ -126,6 +127,10 @@ export function analyzeSession(song: Song, session: Session): Map<number, Sessio
     }
   }
   anchors.sort((a, b) => a.onMs - b.onMs);
+  // Follow mode ('free'): no set tempo, so pauses are measured against the player's own tempo,
+  // and the gap across a jump is not a hesitation.
+  if (free) bpm = playedBpm(anchors) ?? bpm;
+  const jumpTimes = free ? (session.jumps ?? []).map((j) => j.atMs) : [];
 
   for (const ms of extras) {
     let best: { onMs: number; note: ScoreNote } | undefined;
@@ -142,6 +147,7 @@ export function analyzeSession(song: Song, session: Session): Map<number, Sessio
     }
     const expectedBeats = b.note.onsetBeats - a.note.onsetBeats;
     if (expectedBeats <= 0.01) continue;
+    if (jumpTimes.some((t) => t > a.onMs && t <= b.onMs)) continue;
     const expMs = beatsToMs(expectedBeats, bpm);
     if (gap > HESITATION_RATIO * expMs && gap - expMs > HESITATION_MIN_EXCESS_MS) both(b.note, (r) => r.hesitations++);
   }
@@ -159,6 +165,21 @@ export function analyzeSession(song: Song, session: Session): Map<number, Sessio
     out.set(m, { L: get('L'), R: get('R'), both: get('both'), replays: replays.get(m) ?? 0 });
   }
   return out;
+}
+
+/** The tempo a performance was actually played at: median of gap / score distance between consecutive matched notes. */
+function playedBpm(anchors: { onMs: number; note: ScoreNote }[]): number | undefined {
+  const r: number[] = [];
+  for (let i = 1; i < anchors.length; i++) {
+    const db = anchors[i].note.onsetBeats - anchors[i - 1].note.onsetBeats;
+    const dt = anchors[i].onMs - anchors[i - 1].onMs;
+    if (db > 0.01 && db <= 4 && dt > 0) r.push(dt / db);
+  }
+  if (!r.length) return undefined;
+  r.sort((x, y) => x - y);
+  const h = r.length >> 1;
+  const mpb = r.length % 2 ? r[h] : (r[h - 1] + r[h]) / 2;
+  return 60000 / mpb;
 }
 
 /** Weighted combination of hand stats. Counts and hesitations are weighted sums; timing is pooled. */
