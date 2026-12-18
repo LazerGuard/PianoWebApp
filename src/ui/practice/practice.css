@@ -35,3 +35,15 @@
 .pr-error { color: #b91c1c; }
 .pr-roll { width: 100%; border-radius: 8px; overflow: hidden; background: #111827; }
 .pr-roll canvas { display: block; }
+.pr-follow-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.pr-follow-status { font-size: 0.85rem; color: #6b7280; }
+.pr-follow-status.on { color: #15803d; font-weight: 600; }
+.pr-follow-status.on::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; margin-right: 6px; vertical-align: middle; }
+.pr-btn { padding: 6px 14px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+.pr-btn:disabled { opacity: 0.5; cursor: default; }
+.pr-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pr-bar { padding: 3px 9px; border-radius: 999px; font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid; }
+.pr-bar.good { background: #dcfce7; border-color: #86efac; color: #14532d; }
+.pr-bar.ok { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
+.pr-bar.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
+.pr-bar.provisional { opacity: 0.6; border-style: dashed; }

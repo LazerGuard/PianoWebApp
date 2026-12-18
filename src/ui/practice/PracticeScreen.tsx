@@ -1,4 +1,6 @@
 // Practice screen: MIDI device, mode/hands/tempo/loop controls, notation + piano roll, live judgement, session saving.
+// Modes: Follow (default: no Start button, the app follows the player and scores each bar afterwards),
+// Wait and Play-along (started with Start).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { beatsToMs, msToBeats, playableNotes } from '../../core/music';
 import { loadSettings, saveSettings } from '../../core/settings';
@@ -12,6 +14,8 @@ import { useMidi } from '../../midi/useMidi';
 import { Metronome, getAudioContext } from './metronome';
 import { PianoRollView, type RollFrame } from './PianoRollView';
 import { SheetMusicView } from './SheetMusicView';
+import { useFollowSession } from './useFollowSession';
+import type { BarPass } from '../../matcher/follow';
 import './practice.css';
 
 export type PracticeScreenProps = {
@@ -23,7 +27,11 @@ export type PracticeScreenProps = {
   initialMetronome?: boolean;
   /** Called when a run starts (true) or stops (false). */
   onRunningChange?(running: boolean): void;
+  /** Called with the practice mode whenever it changes (and once on mount). */
+  onModeChange?(mode: PracticeMode): void;
 };
+
+export type PracticeMode = 'follow' | 'wait' | 'playalong';
 
 type View = 'sheet' | 'roll' | 'both';
 
@@ -42,9 +50,9 @@ type Running = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, onRunningChange }: PracticeScreenProps) {
+export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, onRunningChange, onModeChange }: PracticeScreenProps) {
   const lastBar = song.measures[song.measures.length - 1]?.index ?? 1;
-  const [mode, setMode] = useState<'wait' | 'playalong'>(initialSettings?.mode === 'playalong' ? 'playalong' : 'wait');
+  const [mode, setMode] = useState<PracticeMode>(initialSettings?.mode === 'playalong' ? 'playalong' : initialSettings?.mode === 'wait' ? 'wait' : 'follow');
   const [hands, setHands] = useState<HandsSetting>(initialSettings?.hands ?? 'both');
   const [tempoPct, setTempoPct] = useState(clamp(initialSettings?.tempoPct ?? 100, 40, 100));
   const [loopOn, setLoopOn] = useState(!!initialSettings?.loop);
@@ -66,6 +74,33 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const [measure, setMeasure] = useState(1);
   const [message, setMessage] = useState<string>();
   const [calib, setCalib] = useState<CalibrationResult | 'running'>();
+  const followMode = mode === 'follow';
+
+  // Follow mode: sessions start on the first note and are saved after a silence.
+  const onSessionSavedRef = useRef(onSessionSaved);
+  useEffect(() => {
+    onSessionSavedRef.current = onSessionSaved;
+  }, [onSessionSaved]);
+  const onFollowSaved = useCallback((s: Session, summary: string) => {
+    setMessage(summary);
+    onSessionSavedRef.current?.(s);
+  }, []);
+  const follow = useFollowSession(song, hands, followMode, onFollowSaved, setMessage);
+  const followInputRef = useRef(follow.input);
+  const modeRef = useRef(mode);
+  useEffect(() => {
+    followInputRef.current = follow.input;
+    modeRef.current = mode;
+  });
+  const onModeRef = useRef(onModeChange);
+  useEffect(() => {
+    onModeRef.current = onModeChange;
+  }, [onModeChange]);
+  useEffect(() => {
+    onModeRef.current?.(mode);
+  }, [mode]);
+  // the piano roll eases towards the player's position
+  const followBeatRef = useRef<number | undefined>(undefined);
 
   const loop = useMemo<[number, number] | undefined>(() => {
     if (!loopOn) return undefined;
@@ -95,6 +130,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
 
   const handleInput = useCallback((e: InputEvent) => {
     const run = runRef.current;
+    if (!run && modeRef.current === 'follow') followInputRef.current(e);
     if (e.type === 'noteon') {
       pressedRef.current.add(e.note.pitch);
       onNoteRef.current?.(e.note);
@@ -181,6 +217,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const start = useCallback(() => {
     if (runRef.current) return;
     const app = loadSettings();
+    if (mode === 'follow') return;
     const settings: SessionSettings = { mode, hands, tempoPct, ...(loop ? { loop } : {}) };
     const bpm = (song.tempoBpm * tempoPct) / 100;
     const firstBar = song.measures.find((m) => m.index === (loop?.[0] ?? 1)) ?? song.measures[0];
@@ -238,10 +275,31 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   // Stop (and save) when unmounting or when the song changes.
   useEffect(() => () => void stopRef.current(), [song]);
 
-  // Keep the roll's pressed keys live while idle too.
+  // Follow mode: cursor, piano roll and colours follow the player.
+  useEffect(() => {
+    if (!followMode) {
+      followBeatRef.current = undefined;
+      return;
+    }
+    frameRef.current.noteStatus = follow.noteStatus;
+    const pos = follow.position;
+    if (!pos) return;
+    const target = pos.nextBeat ?? pos.beat;
+    frameRef.current.expected = pos.expected;
+    followBeatRef.current = target;
+    setCursorBeat((b) => (Math.abs(b - target) > 1e-6 ? target : b));
+  }, [followMode, follow.position, follow.noteStatus]);
+
+  // Keep the roll's pressed keys live while idle too; in follow mode glide to the player's position.
   const getFrame = useCallback((): RollFrame => {
-    frameRef.current.pressed = pressedRef.current;
-    return frameRef.current;
+    const f = frameRef.current;
+    f.pressed = pressedRef.current;
+    const target = followBeatRef.current;
+    if (target !== undefined && !runRef.current) {
+      const d = target - f.beat;
+      f.beat = Math.abs(d) < 0.01 || Math.abs(d) > 16 ? target : f.beat + d * 0.15;
+    }
+    return f;
   }, []);
 
   const calibrate = async () => {
@@ -302,56 +360,102 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
       )}
 
       <section className="pr-controls">
+        <div className="pr-group">
+          <span>Mode</span>
+          <Seg
+            value={mode}
+            onChange={setMode}
+            disabled={running}
+            options={[['follow', 'Follow'], ['wait', 'Wait'], ['playalong', 'Play-along']]}
+          />
+        </div>
         <fieldset disabled={running}>
-          <div className="pr-group">
-            <span>Mode</span>
-            <Seg value={mode} onChange={setMode} options={[['wait', 'Wait'], ['playalong', 'Play-along']]} />
-          </div>
           <div className="pr-group">
             <span>Hands</span>
             <Seg value={hands} onChange={setHands} options={[['L', 'Left'], ['both', 'Both'], ['R', 'Right']]} />
           </div>
-          <label className="pr-group">
-            <span>Tempo {tempoPct}%</span>
-            <input type="range" min={40} max={100} step={5} value={tempoPct} onChange={(e) => setTempoPct(Number(e.target.value))} />
-            <span className="pr-sub">{Math.round((song.tempoBpm * tempoPct) / 100)} bpm</span>
-          </label>
-          <div className="pr-group">
-            <label className="pr-check">
-              <input type="checkbox" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} /> Loop bars
-            </label>
-            <input type="number" min={1} max={lastBar} value={loopA} onChange={(e) => setLoopA(Number(e.target.value))} disabled={!loopOn} />
-            <span>to</span>
-            <input type="number" min={1} max={lastBar} value={loopB} onChange={(e) => setLoopB(Number(e.target.value))} disabled={!loopOn} />
-          </div>
-          <label className="pr-check">
-            <input type="checkbox" checked={metronomeOn} onChange={(e) => setMetronomeOn(e.target.checked)} /> Metronome
-          </label>
+          {!followMode && (
+            <>
+              <label className="pr-group">
+                <span>Tempo {tempoPct}%</span>
+                <input type="range" min={40} max={100} step={5} value={tempoPct} onChange={(e) => setTempoPct(Number(e.target.value))} />
+                <span className="pr-sub">{Math.round((song.tempoBpm * tempoPct) / 100)} bpm</span>
+              </label>
+              <div className="pr-group">
+                <label className="pr-check">
+                  <input type="checkbox" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} /> Loop bars
+                </label>
+                <input type="number" min={1} max={lastBar} value={loopA} onChange={(e) => setLoopA(Number(e.target.value))} disabled={!loopOn} />
+                <span>to</span>
+                <input type="number" min={1} max={lastBar} value={loopB} onChange={(e) => setLoopB(Number(e.target.value))} disabled={!loopOn} />
+              </div>
+              <label className="pr-check">
+                <input type="checkbox" checked={metronomeOn} onChange={(e) => setMetronomeOn(e.target.checked)} /> Metronome
+              </label>
+            </>
+          )}
         </fieldset>
         <div className="pr-group">
           <span>View</span>
           <Seg value={view} onChange={setView} options={[['sheet', 'Sheet'], ['roll', 'Roll'], ['both', 'Both']]} />
         </div>
-        <button type="button" className={`pr-start ${running ? 'stop' : ''}`} onClick={() => (running ? void stop() : start())}>
-          {running ? 'Stop' : 'Start'}
-        </button>
+        {followMode ? (
+          <div className="pr-follow-actions">
+            <span className={`pr-follow-status ${follow.active ? 'on' : ''}`} data-testid="follow-status">
+              {follow.active ? 'Following you' : 'Just play – the app follows you'}
+            </span>
+            <button type="button" className="pr-btn" onClick={follow.clearMarks} disabled={!follow.passes.length}>
+              Clear marks
+            </button>
+          </div>
+        ) : (
+          <button type="button" className={`pr-start ${running ? 'stop' : ''}`} onClick={() => (running ? void stop() : start())}>
+            {running ? 'Stop' : 'Start'}
+          </button>
+        )}
       </section>
 
-      <section className="pr-stats" aria-live="polite">
-        <Stat label="Accuracy" value={judged ? `${Math.round(accuracy * 100)}%` : '–'} />
-        <Stat label="Correct" value={counts.correct} kind="correct" />
-        <Stat label="Early" value={counts.early} kind="early" />
-        <Stat label="Late" value={counts.late} kind="late" />
-        <Stat label="Wrong" value={counts.wrong} kind="wrong" />
-        <Stat label="Missed" value={counts.missed} kind="missed" />
-        <Stat label="Extra" value={counts.extra} kind="extra" />
-        <Stat label="Bar" value={measure} />
-        {loop && <Stat label="Pass" value={pass + 1} />}
-      </section>
+      {followMode ? (
+        <>
+          <section className="pr-stats" aria-live="polite">
+            <Stat label="Accuracy" value={follow.totals.accuracy === undefined ? '–' : `${Math.round(follow.totals.accuracy * 100)}%`} />
+            <Stat label="Bars" value={follow.passes.filter((p) => p.final).length} />
+            <Stat label="Correct" value={follow.totals.hits - follow.totals.early - follow.totals.late} kind="correct" />
+            <Stat label="Early" value={follow.totals.early} kind="early" />
+            <Stat label="Late" value={follow.totals.late} kind="late" />
+            <Stat label="Wrong" value={follow.totals.wrong} kind="wrong" />
+            <Stat label="Missed" value={follow.totals.missed} kind="missed" />
+            <Stat label="Extra" value={follow.totals.extra} kind="extra" />
+            <Stat label="Bar" value={follow.position?.measure ?? '–'} />
+          </section>
+          <BarResults passes={follow.passes} />
+        </>
+      ) : (
+        <section className="pr-stats" aria-live="polite">
+          <Stat label="Accuracy" value={judged ? `${Math.round(accuracy * 100)}%` : '–'} />
+          <Stat label="Correct" value={counts.correct} kind="correct" />
+          <Stat label="Early" value={counts.early} kind="early" />
+          <Stat label="Late" value={counts.late} kind="late" />
+          <Stat label="Wrong" value={counts.wrong} kind="wrong" />
+          <Stat label="Missed" value={counts.missed} kind="missed" />
+          <Stat label="Extra" value={counts.extra} kind="extra" />
+          <Stat label="Bar" value={measure} />
+          {loop && <Stat label="Pass" value={pass + 1} />}
+        </section>
+      )}
       {message && <p className="pr-banner">{message}</p>}
 
-      {(view === 'sheet' || view === 'both') && <SheetMusicView song={song} cursorBeat={cursorBeat} noteStatus={noteStatus} colourEpoch={colourEpoch} />}
-      {(view === 'roll' || view === 'both' || !song.musicXml) && <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={loop} height={view === 'roll' ? 420 : 300} />}
+      {(view === 'sheet' || view === 'both') && (
+        <SheetMusicView
+          song={song}
+          cursorBeat={cursorBeat}
+          noteStatus={followMode ? follow.noteStatus : noteStatus}
+          colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
+        />
+      )}
+      {(view === 'roll' || view === 'both' || !song.musicXml) && (
+        <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} height={view === 'roll' ? 420 : 300} />
+      )}
     </div>
   );
 }
@@ -375,11 +479,11 @@ function midiStatusMessage(status: string, error: string | undefined, nInputs: n
   }
 }
 
-function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) {
+function Seg<T extends string>({ value, onChange, options, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; disabled?: boolean }) {
   return (
     <div className="pr-seg" role="radiogroup">
       {options.map(([v, label]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} onClick={() => onChange(v)}>
+        <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} disabled={disabled} onClick={() => onChange(v)}>
           {label}
         </button>
       ))}
@@ -393,5 +497,29 @@ function Stat({ label, value, kind }: { label: string; value: number | string; k
       <div className="pr-stat-value">{value}</div>
       <div className="pr-stat-label">{label}</div>
     </div>
+  );
+}
+
+/** Follow mode: the latest bar results ("Bar 5: 7/8"), newest last. */
+function BarResults({ passes }: { passes: BarPass[] }) {
+  const shown = passes.slice(-12);
+  if (!shown.length) {
+    return <p className="pr-hint">Play from anywhere in the piece. Each bar is marked once you move on to the next one.</p>;
+  }
+  return (
+    <ol className="pr-bars" aria-label="Bar results" data-testid="bar-results">
+      {shown.map((p, i) => {
+        const clean = p.hits === p.expected && !p.extras.length;
+        const timing = p.notes.some((n) => n.result === 'early' || n.result === 'late');
+        const grade = clean && !timing ? 'good' : p.expected && p.hits / p.expected >= 0.75 ? 'ok' : 'bad';
+        const extra = p.extras.length ? ` +${p.extras.length} extra` : '';
+        return (
+          <li key={`${p.id}-${p.measure}-${i}`} className={`pr-bar ${grade} ${p.final ? '' : 'provisional'}`} title={p.final ? undefined : 'Not final yet'}>
+            Bar {p.measure}: {p.hits}/{p.expected}
+            {extra}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

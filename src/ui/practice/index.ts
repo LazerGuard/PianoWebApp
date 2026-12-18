@@ -1,4 +1,4 @@
-export { PracticeScreen, type PracticeScreenProps } from './PracticeScreen';
+export { PracticeScreen, type PracticeScreenProps, type PracticeMode } from './PracticeScreen';
 export { SheetMusicView, type SheetMusicViewProps } from './SheetMusicView';
 export { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
 export { PianoRollView, type PianoRollViewProps, type RollFrame } from './PianoRollView';

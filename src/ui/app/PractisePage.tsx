@@ -6,7 +6,7 @@ import { db } from '../../core/db';
 import type { PracticeTask, Session, SessionJump, SessionSettings, Song } from '../../core/types';
 import { CoachPanel } from '../coach';
 import { useAutoDetect } from '../detect';
-import { PracticeScreen } from '../practice';
+import { PracticeScreen, type PracticeMode } from '../practice';
 import { subscribeNotes } from './data';
 import { jumpsForSession } from './jumps';
 import { navigate, routeHref } from './router';
@@ -35,7 +35,9 @@ const barsLabel = ([a, b]: [number, number]) => (a === b ? `bar ${a}` : `bars ${
 
 export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPendingTaskUsed }: Props) {
   const fromBar = (b: number | undefined): Init =>
-    b ? { key: 0, settings: { loop: loopFrom(song, b) }, label: `Starting from bar ${b} (looping ${barsLabel(loopFrom(song, b))})` } : { key: 0 };
+    b
+      ? { key: 0, settings: { loop: loopFrom(song, b) }, label: `Starting from bar ${b}: just keep playing, or choose Wait / Play-along to loop ${barsLabel(loopFrom(song, b))}.` }
+      : { key: 0 };
   const [init, setInit] = useState<Init>(() => fromBar(bar));
   const [seenFor, setSeenFor] = useState(`${song.id}|${bar ?? ''}`);
   if (seenFor !== `${song.id}|${bar ?? ''}`) {
@@ -44,6 +46,8 @@ export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPend
     setInit({ ...fromBar(bar), key: init.key + 1 });
   }
   const [running, setRunning] = useState(false);
+  // In Follow mode the practice screen follows the player itself.
+  const [mode, setMode] = useState<PracticeMode>();
   const [saveNote, setSaveNote] = useState<string>();
 
   // Position following within this song.
@@ -51,6 +55,7 @@ export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPend
   const songsForIndex = useMemo(() => [song], [song]);
   const { result } = useAutoDetect(songsForIndex, subscribeNotes, {
     songId: song.id,
+    enabled: mode !== undefined && mode !== 'follow',
     onJump: (jump) => {
       jumpLog.current.push({ wallMs: Date.now(), jump });
       if (jumpLog.current.length > 500) jumpLog.current.splice(0, 100);
@@ -122,7 +127,7 @@ export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPend
           <button
             type="button"
             className="app-btn app-btn--quiet"
-            onClick={() => setInit((i) => ({ key: i.key + 1, settings: { loop: loopFrom(song, result.measure!) }, label: `Looping ${barsLabel(loopFrom(song, result.measure!))}` }))}
+            onClick={() => setInit((i) => ({ key: i.key + 1, settings: { mode: mode === 'playalong' ? 'playalong' : 'wait', loop: loopFrom(song, result.measure!) }, label: `Looping ${barsLabel(loopFrom(song, result.measure!))}` }))}
           >
             Loop from here
           </button>
@@ -138,6 +143,7 @@ export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPend
             initialMetronome={init.metronome}
             onSessionSaved={onSessionSaved}
             onRunningChange={setRunning}
+            onModeChange={setMode}
           />
         </div>
         <aside className="app-practise-side">
