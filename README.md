@@ -1,32 +1,99 @@
-# React + TypeScript + Vite
+# Piano Practice
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A browser app for practising the piano with a digital piano plugged in over USB (Web MIDI). It shows the
+sheet music and a falling-notes piano roll, judges every note you play, saves each practice session, and
+turns your mistakes into small practice tasks. Everything runs in the browser; your songs and history stay
+on your computer.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
+  (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
+  hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) and piano roll.
+- **Library** – 21 built-in pieces and exercises (levels 1–5), import of MusicXML (`.musicxml`, `.xml`,
+  `.mxl`) and MIDI (`.mid`) files, search and filters, export to MusicXML, backup and restore.
+- **Add from photo** – photograph printed sheet music; Claude reads it, you check and fix each bar (with
+  playback) and save it as a song.
+- **Song detection** – just start playing: the app recognises which piece and which bar you are playing
+  and offers to practise from there. On the Practise page it follows your position ("You're playing bar 7").
+- **Coach** – after each session, rule-based tasks such as "Bars 5–6, right hand, 70 % tempo, 3 clean
+  runs" (optionally an AI practice plan), with one click to start a task with the right settings.
+- **Progress** – accuracy and tempo over time and a bar-by-bar heat map per song.
+- **Latency calibration** – measure the delay of your piano and computer so timing judgements are fair.
 
-## React Compiler
+## How to use
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. Use **Chrome**, **Edge** or **Firefox** (108+) on a computer or tablet. Safari has no Web MIDI.
+2. Connect the digital piano with a USB cable and switch it on. Allow MIDI access when the browser asks.
+   The piano is picked up automatically and remembered (Settings lets you choose another input).
+3. Pick a song in the **Library**, press **Practise**, then **Start**.
+4. Once, run **Settings → Latency → Measure latency** and tap along with the clicks.
 
-## Expanding the Oxlint configuration
+### Computer keyboard fallback
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+No piano at hand? The computer keyboard plays one octave (can be switched off in Settings):
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+| Keys | A | W | S | E | D | F | T | G | Y | H | U | J | K | O | L |
+|------|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Note | C | C♯ | D | D♯ | E | F | F♯ | G | G♯ | A | A♯ | B | C | C♯ | D |
+
+The home row starts at middle C (C4). **Z** / **X** shift an octave down / up.
+
+### Photo import and AI coaching
+
+Reading photos (and the optional AI coaching plan) uses Claude through **your own Anthropic API key**.
+Enter it in Settings (or on the photo screen). The key is stored only in this browser's local storage and
+is sent only to the Anthropic API. Each photographed page costs a few cents up to about thirty cents,
+depending on the model chosen in Settings.
+
+## Development
+
+```sh
+npm install
+npm run dev        # dev server with hot reload
+npm test           # vitest run (unit tests)
+npm run typecheck  # tsc -b --noEmit
+npm run lint       # oxlint
+npm run build      # type-check and build to dist/
+npm run preview    # serve dist/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The build uses `base: './'` and hash routing (`#/library`, `#/practise/<songId>?bar=N`,
+`#/progress/<songId>`, `#/settings`, `#/photo`), so `dist/` works from any sub-path, e.g. GitHub Pages at
+`https://<user>.github.io/PianoWebApp/`. `.github/workflows/deploy.yml` tests, builds and deploys to GitHub
+Pages on every push to `main` (or by hand from the Actions tab). In the repository settings, set
+*Pages → Source* to *GitHub Actions*.
+
+## Project layout
+
+```
+src/
+  App.tsx            app shell: top bar, routing, global song detection
+  core/              shared types, IndexedDB (Dexie), settings, music helpers, MusicXML <-> Song
+  midi/              Web MIDI input, keyboard fallback, latency calibration, useMidi hook
+  matcher/           note matcher (wait / play-along), Web Worker client, session recorder
+  library/           library store, MusicXML / MIDI import, built-in catalog (catalog/*.ts)
+  photo/             photo import: image preparation, Claude request, checks, conversion to Song
+  detect/            song / position detection (index, alignment, tracker)
+  coach/             bar statistics, task rules, task store, AI plan
+  ui/app/            shell pages: Practise, Tasks & progress, Settings; router; shell CSS (app.css)
+  ui/practice/       PracticeScreen, sheet music view, piano roll, metronome
+  ui/library/        LibraryScreen
+  ui/photo/          PhotoImportScreen, crop and bar editors, API key settings
+  ui/detect/         DetectBanner, useAutoDetect
+  ui/coach/          CoachPanel, ProgressView
+```
+
+## Known limitations
+
+- MusicXML: only `score-partwise`; repeats, voltas, D.C. / D.S. are **not unfolded** (the piece is read
+  straight through once); grace notes are skipped; only the first tempo mark is used.
+- MIDI import: notes are quantised to 16ths (or triplet 8ths), hands are assigned per track by pitch
+  range, and only the first tempo is used.
+- Photo import depends on the photo quality and the model; always check the highlighted bars before saving.
+- Song detection cannot tell identical passages apart (repeats, shared openings) until the music differs;
+  it then shows the alternatives.
+- Practising "from a bar" uses a bar loop (the practice screen always starts at the first bar of the loop
+  or of the piece).
+- Data lives in this browser's IndexedDB only: clearing site data deletes it, so use *Back up library*.
+- Safari (macOS and iOS) has no Web MIDI; only the computer keyboard works there.

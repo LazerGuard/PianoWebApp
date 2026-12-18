@@ -6,6 +6,7 @@ export type AppSettings = {
   anthropicApiKey?: string;
   aiCoaching: boolean;
   timingWindowScale: number; // 1 = default windows, >1 looser
+  keyboardFallback?: boolean; // computer-keyboard input on (default true)
 };
 
 const KEY = 'piano-practice-settings';

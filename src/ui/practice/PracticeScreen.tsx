@@ -1,7 +1,7 @@
 // Practice screen: MIDI device, mode/hands/tempo/loop controls, notation + piano roll, live judgement, session saving.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { beatsToMs, msToBeats, playableNotes } from '../../core/music';
-import { loadSettings } from '../../core/settings';
+import { loadSettings, saveSettings } from '../../core/settings';
 import type { HandsSetting, MatchRecord, MatchResultKind, PlayedNote, Session, SessionSettings, Song } from '../../core/types';
 import { accuracyOf, emptyCounts, type MatchCounts, type MatcherState } from '../../matcher/matcher';
 import { createMatcherClient, type MatcherClient } from '../../matcher/client';
@@ -19,6 +19,10 @@ export type PracticeScreenProps = {
   initialSettings?: Partial<SessionSettings>;
   onSessionSaved?(s: Session): void;
   onNote?(n: PlayedNote): void;
+  /** Start with the metronome switched on (e.g. for a task about rushing or dragging). */
+  initialMetronome?: boolean;
+  /** Called when a run starts (true) or stops (false). */
+  onRunningChange?(running: boolean): void;
 };
 
 type View = 'sheet' | 'roll' | 'both';
@@ -38,7 +42,7 @@ type Running = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote }: PracticeScreenProps) {
+export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, onRunningChange }: PracticeScreenProps) {
   const lastBar = song.measures[song.measures.length - 1]?.index ?? 1;
   const [mode, setMode] = useState<'wait' | 'playalong'>(initialSettings?.mode === 'playalong' ? 'playalong' : 'wait');
   const [hands, setHands] = useState<HandsSetting>(initialSettings?.hands ?? 'both');
@@ -46,9 +50,13 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote }
   const [loopOn, setLoopOn] = useState(!!initialSettings?.loop);
   const [loopA, setLoopA] = useState(initialSettings?.loop?.[0] ?? 1);
   const [loopB, setLoopB] = useState(initialSettings?.loop?.[1] ?? Math.min(lastBar, 4));
-  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeOn, setMetronomeOn] = useState(!!initialMetronome);
   const [view, setView] = useState<View>(song.musicXml ? 'both' : 'roll');
-  const [keyboardOn, setKeyboardOn] = useState(true);
+  const [keyboardOn, setKeyboardOnState] = useState(() => loadSettings().keyboardFallback ?? true);
+  const setKeyboardOn = (on: boolean) => {
+    setKeyboardOnState(on);
+    saveSettings({ keyboardFallback: on });
+  };
   const [running, setRunning] = useState(false);
   const [counts, setCounts] = useState<MatchCounts>(emptyCounts());
   const [noteStatus, setNoteStatus] = useState<Record<string, MatchResultKind>>({});
@@ -75,6 +83,13 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote }
   useEffect(() => {
     onNoteRef.current = onNote;
   }, [onNote]);
+  const onRunningRef = useRef(onRunningChange);
+  useEffect(() => {
+    onRunningRef.current = onRunningChange;
+  }, [onRunningChange]);
+  useEffect(() => {
+    onRunningRef.current?.(running);
+  }, [running]);
   const statusRef = useRef<Record<string, MatchResultKind>>({});
   const passRef = useRef(0);
 
