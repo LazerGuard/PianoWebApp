@@ -1,10 +1,12 @@
 // App shell: top bar, hash routing, global auto-detect banner, and the pages.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { loadSettings } from './core/settings';
 import type { PracticeTask, Song } from './core/types';
 import { saveSong } from './library/libraryStore';
 import { useMidi } from './midi/useMidi';
 import { DetectBanner, useAutoDetect } from './ui/detect';
+import { shouldAutoOpen } from './ui/detect/autoOpen';
+import type { TrackerResult } from './detect/tracker';
 import { LibraryScreen } from './ui/library';
 import { PhotoImportScreen } from './ui/photo/PhotoImportScreen';
 import { dismissWelcome, loadLastSongId, saveLastSongId, subscribeNotes, useSongMap, useSongs, welcomeDismissed } from './ui/app/data';
@@ -62,6 +64,31 @@ export default function App() {
   const detect = useAutoDetect(songs ?? EMPTY, subscribeNotes, { enabled: detectOn });
   const detected = detect.result.status === 'tracking' && detect.result.confidence >= 0.25 && !!detect.result.songId;
   const practiseAt = useCallback((songId: string, bar: number) => navigate({ page: 'practise', songId, bar }), []);
+
+  // Very confident, unambiguous recognition: open the song at that bar (with an Undo toast).
+  const historyRef = useRef<TrackerResult[]>([]);
+  const prevHash = useRef('#/library');
+  const [toast, setToast] = useState<{ title: string; back: string }>();
+  useEffect(() => {
+    const res = detect.result;
+    const hist = historyRef.current;
+    if (hist[hist.length - 1] === res) return;
+    const open = detectOn ? shouldAutoOpen(res, hist, { enabled: loadSettings().autoOpenDetected, page: route.page }) : undefined;
+    hist.push(res);
+    if (hist.length > 8) hist.shift();
+    const target = open && songMap.get(open.songId);
+    if (open && target) {
+      prevHash.current = location.hash || '#/library';
+      historyRef.current = [];
+      setToast({ title: target.title, back: prevHash.current });
+      navigate({ page: 'practise', songId: open.songId, bar: open.bar });
+    }
+  }, [detect.result, detectOn, route.page, songMap]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(undefined), 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const goPractise = useCallback((s: Song) => navigate({ page: 'practise', songId: s.id }), []);
   const pickSong = (page: 'practise' | 'progress') => (id: string) => navigate({ page, songId: id });
@@ -147,6 +174,18 @@ export default function App() {
             </div>
           )}
           {detectOn && (route.page === 'library' || detected) && <DetectBanner result={detect.result} songs={songMap} onSelect={practiseAt} />}
+        </div>
+      )}
+      {toast && (
+        <div className="app-welcome" role="status" aria-live="polite">
+          <div>Opened <strong>{toast.title}</strong> — detected from your playing</div>
+          <a
+            href={toast.back}
+            className="app-btn app-btn--quiet"
+            onClick={() => setToast(undefined)}
+          >
+            Undo
+          </a>
         </div>
       )}
       <main className="app-main">{body}</main>
