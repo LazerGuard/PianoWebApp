@@ -63,7 +63,8 @@ export default function App() {
   const detectOn = !!songs?.length && route.page !== 'practise' && route.page !== 'photo';
   const detect = useAutoDetect(songs ?? EMPTY, subscribeNotes, { enabled: detectOn });
   const detected = detect.result.status === 'tracking' && detect.result.confidence >= 0.25 && !!detect.result.songId;
-  const practiseAt = useCallback((songId: string, bar: number) => navigate({ page: 'practise', songId, bar }), []);
+  const detectedHands = detect.result.hands;
+  const practiseAt = useCallback((songId: string, bar: number) => navigate({ page: 'practise', songId, bar, hands: detectedHands }), [detectedHands]);
 
   // Very confident, unambiguous recognition: open the song at that bar (with an Undo toast).
   const historyRef = useRef<TrackerResult[]>([]);
@@ -81,7 +82,7 @@ export default function App() {
       prevHash.current = location.hash || '#/library';
       historyRef.current = [];
       setToast({ title: target.title, back: prevHash.current });
-      navigate({ page: 'practise', songId: open.songId, bar: open.bar });
+      navigate({ page: 'practise', songId: open.songId, bar: open.bar, hands: open.hands });
     }
   }, [detect.result, detectOn, route.page, songMap]);
   useEffect(() => {
@@ -125,6 +126,7 @@ export default function App() {
         song={song}
         songs={songs}
         bar={route.bar}
+        hands={route.hands}
         onPickSong={pickSong('practise')}
         pendingTask={pendingTask}
         onPendingTaskUsed={() => setPendingTask(undefined)}

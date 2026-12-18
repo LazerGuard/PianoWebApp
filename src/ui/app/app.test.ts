@@ -40,3 +40,12 @@ describe('jumpsForSession', () => {
     expect(jumpsForSession(log, session([2, 4])).map((j) => j.atMs)).toEqual([3]);
   });
 });
+
+
+describe('practise route with hands', () => {
+  it('round-trips bar and hands', () => {
+    const href = routeHref({ page: 'practise', songId: 'ode-to-joy', bar: 4, hands: 'R' });
+    expect(href).toBe('#/practise/ode-to-joy?bar=4&hands=R');
+    expect(parseHash(href)).toMatchObject({ page: 'practise', songId: 'ode-to-joy', bar: 4, hands: 'R' });
+  });
+});

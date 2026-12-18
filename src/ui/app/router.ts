@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 export type Route =
   | { page: 'library' }
-  | { page: 'practise'; songId?: string; bar?: number }
+  | { page: 'practise'; songId?: string; bar?: number; hands?: 'L' | 'R' | 'both' }
   | { page: 'progress'; songId?: string }
   | { page: 'settings' }
   | { page: 'photo' };
@@ -24,7 +24,13 @@ export function parseHash(hash: string): Route {
     case 'practise':
     case 'practice': {
       const bar = Number(params.get('bar'));
-      return { page: 'practise', songId: parts[1], ...(Number.isInteger(bar) && bar > 0 ? { bar } : {}) };
+      const hands = params.get('hands');
+      return {
+        page: 'practise',
+        songId: parts[1],
+        ...(Number.isInteger(bar) && bar > 0 ? { bar } : {}),
+        ...(hands === 'L' || hands === 'R' || hands === 'both' ? { hands } : {}),
+      };
     }
     case 'progress':
     case 'tasks':
@@ -41,7 +47,13 @@ export function parseHash(hash: string): Route {
 export function routeHref(r: Route): string {
   switch (r.page) {
     case 'practise':
-      return `#/practise${r.songId ? `/${encodeURIComponent(r.songId)}` : ''}${r.bar ? `?bar=${r.bar}` : ''}`;
+    {
+      const q = new URLSearchParams();
+      if (r.bar) q.set('bar', String(r.bar));
+      if (r.hands) q.set('hands', r.hands);
+      const qs = q.toString();
+      return `#/practise${r.songId ? `/${encodeURIComponent(r.songId)}` : ''}${qs ? `?${qs}` : ''}`;
+    }
     case 'progress':
       return `#/progress${r.songId ? `/${encodeURIComponent(r.songId)}` : ''}`;
     default:

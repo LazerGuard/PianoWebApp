@@ -16,6 +16,8 @@ type Props = {
   song: Song;
   songs: Song[];
   bar?: number;
+  /** Hands the player was recognised playing with (from song detection). */
+  hands?: 'L' | 'R' | 'both';
   onPickSong(id: string): void;
   /** A task chosen on another page: started once on arrival. */
   pendingTask?: PracticeTask;
@@ -33,16 +35,16 @@ const loopFrom = (song: Song, bar: number): [number, number] => {
 };
 const barsLabel = ([a, b]: [number, number]) => (a === b ? `bar ${a}` : `bars ${a}–${b}`);
 
-export function PractisePage({ song, songs, bar, onPickSong, pendingTask, onPendingTaskUsed }: Props) {
+export function PractisePage({ song, songs, bar, hands, onPickSong, pendingTask, onPendingTaskUsed }: Props) {
   const fromBar = (b: number | undefined): Init =>
     b
-      ? { key: 0, settings: { loop: loopFrom(song, b) }, label: `Starting from bar ${b}: just keep playing, or choose Wait / Play-along to loop ${barsLabel(loopFrom(song, b))}.` }
-      : { key: 0 };
+      ? { key: 0, settings: { loop: loopFrom(song, b), ...(hands ? { hands } : {}) }, label: `Starting from bar ${b}: just keep playing, or choose Wait / Play-along to loop ${barsLabel(loopFrom(song, b))}.` }
+      : { key: 0, ...(hands ? { settings: { hands } } : {}) };
   const [init, setInit] = useState<Init>(() => fromBar(bar));
-  const [seenFor, setSeenFor] = useState(`${song.id}|${bar ?? ''}`);
-  if (seenFor !== `${song.id}|${bar ?? ''}`) {
+  const [seenFor, setSeenFor] = useState(`${song.id}|${bar ?? ''}|${hands ?? ''}`);
+  if (seenFor !== `${song.id}|${bar ?? ''}|${hands ?? ''}`) {
     // A different song or start bar came in through the URL: start fresh.
-    setSeenFor(`${song.id}|${bar ?? ''}`);
+    setSeenFor(`${song.id}|${bar ?? ''}|${hands ?? ''}`);
     setInit({ ...fromBar(bar), key: init.key + 1 });
   }
   const [running, setRunning] = useState(false);

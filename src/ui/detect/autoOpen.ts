@@ -27,11 +27,11 @@ export function shouldAutoOpen(
   result: TrackerResult,
   history: readonly TrackerResult[],
   opts: AutoOpenOptions,
-): { songId: string; bar: number } | undefined {
+): { songId: string; bar: number; hands?: 'L' | 'R' | 'both' } | undefined {
   if (opts.enabled === false || !AUTO_OPEN_PAGES.includes(opts.page)) return undefined;
   if (!confident(result)) return undefined;
   const recent = history.slice(history.length - (AUTO_OPEN_STABLE_NOTES - 1));
   if (recent.length < AUTO_OPEN_STABLE_NOTES - 1) return undefined;
   if (!recent.every((r) => confident(r) && r.songId === result.songId)) return undefined;
-  return { songId: result.songId!, bar: result.measure! };
+  return { songId: result.songId!, bar: result.measure!, hands: result.hands };
 }

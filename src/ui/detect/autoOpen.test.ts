@@ -10,7 +10,7 @@ const on = { page: 'library' };
 
 describe('shouldAutoOpen', () => {
   it('opens after two consecutive confident notes', () => {
-    expect(shouldAutoOpen(r(), [r()], on)).toEqual({ songId: 'a', bar: 5 });
+    expect(shouldAutoOpen(r(), [r()], on)).toMatchObject({ songId: 'a', bar: 5 });
   });
   it('needs the threshold (>= 0.9)', () => {
     expect(AUTO_OPEN_CONFIDENCE).toBe(0.9);
