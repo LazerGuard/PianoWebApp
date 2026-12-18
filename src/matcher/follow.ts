@@ -65,6 +65,8 @@ export const PAUSE_BEATS = 1;
 const PAUSE_SPLIT_BONUS = 1.5;
 /** This many unmatched notes after the last placed note make the follower look for the place they fit. */
 export const RELOCATE_TRAILING_NOTES = 3;
+/** Places whose alignment scores within this of the best are preferred by continuity (and count as ambiguous). */
+export const CHOOSE_TOLERANCE = 1;
 /** Unanchored segments up to this many notes are searched against the whole song (repeats). */
 export const FULL_SEARCH_MAX_NOTES = 40;
 
@@ -323,9 +325,13 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     for (let j = 1; j <= d.m; j++) best = Math.max(best, d.D[d.n * d.W + j]);
     if (!Number.isFinite(best)) return undefined;
     const prevLast = segments.length ? segments[segments.length - 1].lastBar : undefined;
-    const cands: { j: number; endBeat: number; startBar: number; rank: number }[] = [];
+    const cands: { j: number; endBeat: number; startBar: number; rank: number; score: number }[] = [];
     for (let j = 1; j <= d.m; j++) {
-      if (d.D[d.n * d.W + j] < best - 1e-6) continue;
+      const sc = d.D[d.n * d.W + j];
+      if (sc < best - CHOOSE_TOLERANCE - 1e-6) continue;
+      // local maxima only (the same place with one more miss at the end is not another place)
+      if (j < d.m && d.D[d.n * d.W + j + 1] > sc) continue;
+      if (j > 1 && d.D[d.n * d.W + j - 1] >= sc && Math.abs(S[j - 2].onsetBeats - S[j - 1].onsetBeats) < 0.01) continue;
       const al = trace(d, P, j);
       const first = al.ops.find((o) => o.kind === 'match' || o.kind === 'sub');
       if (!first) continue;
@@ -335,12 +341,14 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       if (prevLast !== undefined && startBar === prevLast + 1) rank = 0;
       else if (prevLast !== undefined && startBar <= prevLast) rank = 1 + (prevLast - startBar) / 1e4;
       else if (Math.abs(endBeat - trackBeat) <= END_SLACK_BEATS) rank = 2;
-      else rank = 3 + endBeat / 1e7;
-      cands.push({ j, endBeat, startBar, rank });
+      else rank = 3;
+      cands.push({ j, endBeat, startBar, rank, score: sc });
     }
     if (!cands.length) return undefined;
-    cands.sort((a, b) => a.rank - b.rank || a.endBeat - b.endBeat);
-    const pick = cands[0];
+    // the best place wins; places within CHOOSE_TOLERANCE of it are preferred by rank
+    cands.sort((a, b) => a.rank - b.rank || b.score - a.score || a.endBeat - b.endBeat);
+    const bestPlace = cands.filter((c) => c.score >= best - 1e-6).sort((a, b) => a.rank - b.rank || a.endBeat - b.endBeat)[0];
+    const pick = cands[0].rank < 3 ? cands[0] : bestPlace;
     const tied = cands.some((c) => Math.abs(c.endBeat - pick.endBeat) > 0.75);
     return { endBeat: pick.endBeat, tied, score: best };
   };
@@ -411,10 +419,15 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     return exp ? hit / exp : 0;
   };
 
-  const makePass = (b: BarBuild, pts: { beat: number; ms: number }[], final: boolean, fallbackMs: number): BarPass => {
+  /**
+   * `from` / `to`: at the start (end) of a segment, the score notes before the first (after the last)
+   * played note are not part of the pass: where exactly the player started (stopped) is unknown.
+   */
+  const makePass = (b: BarBuild, pts: { beat: number; ms: number }[], final: boolean, fallbackMs: number, from = -Infinity, to = Infinity): BarPass => {
     const notes: FollowNoteResult[] = [];
     let hits = 0;
     for (const si of barNotes.get(b.measure) ?? []) {
+      if (si < from || si > to) continue;
       const sn = S[si];
       const got = b.notes.get(si);
       if (!got) { notes.push({ scoreNoteId: sn.id, result: 'missed' }); continue; }
@@ -471,12 +484,15 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       while (al.ops.length && al.ops[al.ops.length - 1].kind === 'miss') al.ops.pop();
       const { order, byBar } = buildBars(P, al);
       const pts = pointsOf(P, al);
+      const placedS = al.ops.filter(isPlaced).map((o) => o.s);
+      const firstS = seg.anchor === undefined && placedS.length ? Math.min(...placedS) : -Infinity;
+      const lastS = placedS.length ? Math.max(...placedS) : Infinity;
       order.forEach((m, k) => {
         const b = byBar.get(m)!;
         if (!b.touched.length) return; // a skipped bar: not part of the pass
         const edge = (k === 0 && seg.anchor === undefined) || k === order.length - 1;
         if (edge && coverage(b) < EDGE_BAR_MIN_COVERAGE) return;
-        const pass = makePass(b, pts, true, P[P.length - 1].note.onMs);
+        const pass = makePass(b, pts, true, P[P.length - 1].note.onMs, firstS, lastS);
         finals.push(pass);
         noteSegmentBars(m, pass.startMs);
       });
@@ -592,6 +608,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     let frozenUpTo: number | undefined;
     const pts = pointsOf(P, al);
     seg.msPerBeat = recentMsPerBeat(pts) ?? seg.msPerBeat;
+    const placedS = al.ops.filter(isPlaced).map((o) => o.s);
+    const firstS = seg.anchor === undefined && placedS.length ? Math.min(...placedS) : -Infinity;
     const lastMs = P[P.length - 1].note.onMs;
     for (let k = 0; k < order.length; k++) {
       const m = order[k];
@@ -603,12 +621,12 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       if (freeze) {
         frozenUpTo = m;
         if (!edgeSkip) {
-          const pass = makePass(b, pts, true, lastMs);
+          const pass = makePass(b, pts, true, lastMs, firstS);
           finals.push(pass);
           noteSegmentBars(m, pass.startMs);
         }
       } else if (!edgeSkip) {
-        provisional.push(makePass(b, pts, false, lastMs));
+        provisional.push(makePass(b, pts, false, lastMs, firstS));
       }
     }
     if (frozenUpTo !== undefined) {
@@ -624,6 +642,10 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       seg.notes = keep;
       const last = barNotes.get(frozenUpTo);
       if (last) seg.anchor = Math.max(...last) + 1;
+      // from now on the tracker is checked against the place the follower settled on
+      let lastS = -1;
+      for (const o of al.ops) if (isPlaced(o)) lastS = o.s;
+      if (lastS >= 0) seg.trackBeat = S[lastS].onsetBeats;
       seg.shift = 0;
       // keep the timing context small
       const lastBeat = seg.ctx.length ? seg.ctx[seg.ctx.length - 1].beat : 0;
@@ -653,15 +675,19 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     const P = ordered(seg.notes);
     const n = P.length;
     const oldPin = pinOf(seg);
-    let bestK = -1, bestScore = -Infinity;
+    const scores: { k: number; total: number }[] = [];
     for (let k = 0; k <= n; k++) {
       if (k > 0 && k < n - 8 && !pauseAt(P, k)) continue;
       const canOld = seg.anchor !== undefined || oldPin !== undefined;
       const a = k === 0 ? 0 : canOld ? align(P.slice(0, k), seg.anchor, seg.anchor === undefined ? oldPin : undefined, true).score : -DROP * k;
       const b = k === n ? 0 : align(P.slice(k), undefined, newBeat).score;
-      const total = a + b + (pauseAt(P, k) ? PAUSE_SPLIT_BONUS : 0);
-      if (bestK < 0 || total >= bestScore - 1e-9) { bestK = k; bestScore = total; }
+      scores.push({ k, total: a + b + (pauseAt(P, k) ? PAUSE_SPLIT_BONUS : 0) });
     }
+    // best split; on ties no jump at all if that is as good, else the earliest split (notes that fit
+    // both places go to the new place: the tracker has already moved there)
+    const top = Math.max(...scores.map((x) => x.total));
+    const ties = scores.filter((x) => x.total >= top - 1e-9);
+    const bestK = ties.some((x) => x.k === n) ? n : ties[0].k;
     seg.pending = undefined;
     if (bestK === n) return; // the old place explains the notes at least as well: no jump
     if (bestK === 0 && seg.anchor === undefined) {
