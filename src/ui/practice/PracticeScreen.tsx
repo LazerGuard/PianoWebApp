@@ -284,11 +284,11 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     frameRef.current.noteStatus = follow.noteStatus;
     const pos = follow.position;
     if (!pos) return;
-    const target = pos.nextBeat ?? pos.beat;
     frameRef.current.expected = pos.expected;
-    followBeatRef.current = target;
-    setCursorBeat((b) => (Math.abs(b - target) > 1e-6 ? target : b));
+    followBeatRef.current = pos.nextBeat ?? pos.beat;
   }, [followMode, follow.position, follow.noteStatus]);
+  const followPos = followMode ? follow.position : undefined;
+  const sheetBeat = followPos ? (followPos.nextBeat ?? followPos.beat) : cursorBeat;
 
   // Keep the roll's pressed keys live while idle too; in follow mode glide to the player's position.
   const getFrame = useCallback((): RollFrame => {
@@ -448,7 +448,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
       {(view === 'sheet' || view === 'both') && (
         <SheetMusicView
           song={song}
-          cursorBeat={cursorBeat}
+          cursorBeat={sheetBeat}
           noteStatus={followMode ? follow.noteStatus : noteStatus}
           colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
         />

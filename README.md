@@ -7,6 +7,11 @@ on your computer.
 
 ## Features
 
+- **Follow mode (default)** – no Start button: just play, from any bar. The app follows where you are in the
+  piece (jumps back and forth, repeats) and marks each bar in the sheet music green / amber / red as soon as you
+  move on ("Bar 5: 7/8"). Rhythm is judged against your own tempo, so slow or free playing is fine. A session
+  starts with the first note and is saved after 20 seconds of silence, so the coach and the progress views
+  pick it up.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) and piano roll.
@@ -26,7 +31,8 @@ on your computer.
 1. Use **Chrome**, **Edge** or **Firefox** (108+) on a computer or tablet. Safari has no Web MIDI.
 2. Connect the digital piano with a USB cable and switch it on. Allow MIDI access when the browser asks.
    The piano is picked up automatically and remembered (Settings lets you choose another input).
-3. Pick a song in the **Library**, press **Practise**, then **Start**.
+3. Pick a song in the **Library**, press **Practise** and start playing (Follow mode). For *Wait* or
+   *Play-along*, choose the mode and press **Start**.
 4. Once, run **Settings → Latency → Measure latency** and tap along with the clicks.
 
 ### Computer keyboard fallback
@@ -71,7 +77,7 @@ src/
   App.tsx            app shell: top bar, routing, global song detection
   core/              shared types, IndexedDB (Dexie), settings, music helpers, MusicXML <-> Song
   midi/              Web MIDI input, keyboard fallback, latency calibration, useMidi hook
-  matcher/           note matcher (wait / play-along), Web Worker client, session recorder
+  matcher/           note matcher (wait / play-along), follow-mode bar scoring, Web Worker client, session recorder
   library/           library store, MusicXML / MIDI import, built-in catalog (catalog/*.ts)
   photo/             photo import: image preparation, Claude request, checks, conversion to Song
   detect/            song / position detection (index, alignment, tracker)

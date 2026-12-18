@@ -7,7 +7,7 @@ import { createFollower, followTotals, SESSION_END_MS, type BarPass, type Follow
 import { createSessionRecorder, saveSession, type SessionRecorder } from '../../matcher/session';
 import type { InputEvent } from '../../midi/events';
 
-type Live = { follower: Follower; recorder: SessionRecorder; lastMs: number };
+type Live = { follower: Follower; recorder: SessionRecorder };
 
 export type FollowSession = {
   /** Feed every input event while follow mode is on. */
@@ -35,6 +35,7 @@ export function useFollowSession(
   onError: (msg: string) => void,
 ): FollowSession {
   const liveRef = useRef<Live | null>(null);
+  const lastNoteAt = useRef(0); // performance.now() of the last note
   const [history, setHistory] = useState<BarPass[]>([]); // final passes of ended sessions
   const [current, setCurrent] = useState<BarPass[]>([]);
   const [position, setPosition] = useState<FollowPosition>();
@@ -84,12 +85,12 @@ export function useFollowSession(
       if (e.type === 'noteon') {
         if (!live) {
           const recorder = createSessionRecorder(song.id, { mode: 'free', hands, tempoPct: 100 });
-          live = { follower: createFollower(song, { hands }), recorder, lastMs: e.note.onMs };
+          live = { follower: createFollower(song, { hands }), recorder };
           liveRef.current = live;
           setActive(true);
         }
         const idx = live.recorder.addNoteOn(e.note);
-        live.lastMs = performance.now();
+        lastNoteAt.current = performance.now();
         const st = live.follower.onNote(e.note, idx);
         setCurrent(st.passes);
         setPosition(st.position);
@@ -112,7 +113,7 @@ export function useFollowSession(
       const before = live.follower.state.version;
       const st = live.follower.tick(now);
       if (st.version !== before) setCurrent(st.passes);
-      if (now - live.lastMs >= SESSION_END_MS) void endRef.current();
+      if (now - lastNoteAt.current >= SESSION_END_MS) void endRef.current();
     }, 250);
     return () => clearInterval(id);
   }, [active]);
