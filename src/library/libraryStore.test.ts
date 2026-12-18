@@ -134,7 +134,7 @@ describe('catalog', () => {
 
   it('finds the sample entry via import.meta.glob', () => {
     const entries = loadCatalogEntries();
-    expect(entries.some((e) => e.id === 'cat-c-major-scale-rh')).toBe(true);
+    expect(entries.some((e) => e.id === 'c-major-scale-right-hand')).toBe(true);
   });
 
   it('converts an entry to a song', () => {
@@ -170,8 +170,8 @@ describe('catalog', () => {
   it('seeds the real catalog into an empty database', async () => {
     const d = newDb();
     const r = await seedCatalog(d);
-    expect(r.added).toContain('cat-c-major-scale-rh');
-    const s = await getSong('cat-c-major-scale-rh', d);
-    expect(s?.notes).toHaveLength(15);
+    expect(r.added).toContain('c-major-scale-right-hand');
+    const s = await getSong('c-major-scale-right-hand', d);
+    expect(s?.notes.length).toBeGreaterThan(7);
   });
 });

@@ -8,6 +8,17 @@ import type { Song } from '../../core/types';
 import { formatLastPractised } from './format';
 import { LibraryScreen } from './LibraryScreen';
 
+// Seed a single known entry so the test doesn't depend on the full starter catalog.
+vi.mock('../../library/catalog', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../library/catalog')>();
+  const sample = {
+    id: 'cat-c-major-scale-rh', title: 'C major scale (right hand)', level: 1 as const, key: 'C major', tags: ['scale'],
+    tempoBpm: 80, timeSig: [4, 4] as [number, number], licence: 'Public domain',
+    right: 'C4:1 D4:1 E4:1 F4:1 | G4:1 A4:1 B4:1 C5:1 | B4:1 A4:1 G4:1 F4:1 | E4:1 D4:1 C4:2',
+  };
+  return { ...orig, seedCatalog: (d?: Parameters<typeof orig.seedCatalog>[0]) => orig.seedCatalog(d, [sample]) };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 async function waitFor(check: () => boolean, ms = 2000) {
