@@ -25,6 +25,41 @@ export type MidiSnapshot = {
   latencyMs: number;
 };
 
+export const isFirefox = () => typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent);
+
+/** Plain-language help when MIDI access fails. Firefox fails silently in ways Chrome doesn't, so it gets its own steps. */
+export function midiFailureHelp(err: unknown): { denied: boolean; message: string } {
+  const name = (err as DOMException)?.name;
+  const raw = (err as Error)?.message ?? String(err);
+  const denied = name === 'SecurityError' || name === 'NotAllowedError';
+  if (isFirefox()) {
+    return {
+      denied,
+      message:
+        'Firefox did not give access to the piano. Firefox only sees MIDI devices that were plugged in and switched on when Firefox started, and otherwise refuses without asking. ' +
+        'Fix: switch the piano on, quit Firefox completely (all windows), reopen this page and press Connect piano, then allow the "site permission add-on" prompt. ' +
+        'Also close other programs using the piano (Yamaha apps, a DAW, a Chrome tab). If you once chose "Never allow", remove the site under Add-ons and themes › Site permissions. ' +
+        `(${raw})`,
+    };
+  }
+  return {
+    denied,
+    message: denied
+      ? 'MIDI permission was denied. Allow MIDI access for this site (lock icon in the address bar), then press Connect piano. The computer keyboard still works.'
+      : `Could not open MIDI: ${raw}`,
+  };
+}
+
+/** True when this site already has MIDI permission, so asking again shows no prompt. */
+export async function midiPermissionGranted(): Promise<boolean> {
+  try {
+    const st = await navigator.permissions?.query({ name: 'midi' as PermissionName });
+    return st?.state === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 export function isWebMidiSupported(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
 }
@@ -77,7 +112,18 @@ export class MidiManager {
     this.set({ latencyMs: v });
   }
 
-  /** Request MIDI access (idempotent). Never throws; check snapshot.status. */
+  /**
+   * On page load: connect straight away only if permission was already granted (no prompt needed).
+   * Otherwise stay 'idle' and wait for the user to press Connect piano, so the request comes from a click.
+   * Firefox in particular only offers its add-on permission prompt reliably from a user action.
+   */
+  async autoInit(): Promise<void> {
+    if (!isWebMidiSupported()) return this.init();
+    if (this.snapshot.status !== 'idle') return;
+    if (!isFirefox() || (await midiPermissionGranted())) return this.init();
+  }
+
+  /** Request MIDI access (idempotent). Never throws; check snapshot.status. Call from a click handler when possible. */
   init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
     this.initPromise = this.doInit();
@@ -93,14 +139,9 @@ export class MidiManager {
     try {
       this.access = await navigator.requestMIDIAccess({ sysex: false });
     } catch (err) {
-      const name = (err as DOMException)?.name;
-      const denied = name === 'SecurityError' || name === 'NotAllowedError';
-      this.set({
-        status: denied ? 'denied' : 'error',
-        error: denied
-          ? 'MIDI permission was denied. Allow MIDI access for this site in the browser settings, then reload. The computer keyboard still works.'
-          : `Could not open MIDI: ${(err as Error)?.message ?? String(err)}`,
-      });
+      console.warn('requestMIDIAccess failed', err);
+      const { denied, message } = midiFailureHelp(err);
+      this.set({ status: denied ? 'denied' : 'error', error: message });
       this.initPromise = undefined; // allow retry
       return;
     }

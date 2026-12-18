@@ -8,6 +8,8 @@ export type UseMidi = MidiSnapshot & {
   setKeyboardEnabled: (on: boolean) => void;
   setLatency: (ms: number) => void;
   retry: () => void;
+  /** Ask for MIDI access; call from a click. */
+  connect: () => void;
 };
 
 /**
@@ -18,7 +20,7 @@ export function useMidi(onEvent?: InputListener, opts: { keyboard?: boolean } = 
   const m = getMidi();
   const snap = useSyncExternalStore((cb) => m.onChange(cb), m.getSnapshot, m.getSnapshot);
   useEffect(() => {
-    void m.init();
+    void m.autoInit();
   }, [m]);
   useEffect(() => {
     if (!onEvent) return;
@@ -35,5 +37,6 @@ export function useMidi(onEvent?: InputListener, opts: { keyboard?: boolean } = 
     setKeyboardEnabled: (on) => m.setKeyboardEnabled(on),
     setLatency: (ms) => m.setLatency(ms),
     retry: () => void m.init(),
+    connect: () => void m.init(),
   };
 }

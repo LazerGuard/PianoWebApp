@@ -362,8 +362,10 @@ function midiStatusMessage(status: string, error: string | undefined, nInputs: n
     case 'denied':
     case 'error':
       return error;
+    case 'idle':
+      return 'Press Connect piano (top right) to use your piano. The computer keyboard works meanwhile.';
     case 'pending':
-      return 'Waiting for MIDI permission… (allow it in the browser prompt)';
+      return 'Waiting for MIDI permission… (allow it in the browser prompt; in Firefox this can take up to 15 seconds)';
     case 'ready':
       if (!nInputs) return 'No MIDI device found. Connect your piano by USB and switch it on; it will be picked up automatically.';
       if (!connected) return 'Choose your piano in the Input list.';

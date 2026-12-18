@@ -5,7 +5,11 @@ export function midiStatus(m: MidiSnapshot): { tone: 'ok' | 'idle' | 'warn'; tex
   const kb = m.keyboardEnabled ? ' – computer keyboard active' : '';
   if (m.status === 'unsupported') return { tone: 'warn', text: `No Web MIDI in this browser${kb}`, title: m.error };
   if (m.status === 'denied' || m.status === 'error') return { tone: 'warn', text: `MIDI unavailable${kb}`, title: m.error };
-  if (m.status === 'pending' || m.status === 'idle') return { tone: 'idle', text: 'Looking for MIDI…' };
+  if (m.status === 'idle') return { tone: 'idle', text: `Piano not connected${kb}` };
+  if (m.status === 'pending') return { tone: 'idle', text: 'Waiting for MIDI permission…' };
   if (m.connected) return { tone: 'ok', text: m.selectedName ?? 'Piano connected' };
   return { tone: 'idle', text: `No piano connected${kb}` };
 }
+
+/** Whether to offer a Connect piano button (access not requested yet, or it failed). */
+export const canConnect = (m: MidiSnapshot) => m.status === 'idle' || m.status === 'denied' || m.status === 'error';

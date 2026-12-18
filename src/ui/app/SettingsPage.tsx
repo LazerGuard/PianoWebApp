@@ -76,9 +76,9 @@ export function SettingsPage() {
               ))}
             </select>
           </label>
-          {(midi.status === 'denied' || midi.status === 'error') && (
-            <button type="button" className="app-btn" onClick={midi.retry}>
-              Try again
+          {(midi.status === 'idle' || midi.status === 'denied' || midi.status === 'error') && (
+            <button type="button" className="app-btn app-btn--primary" onClick={midi.connect}>
+              {midi.status === 'idle' ? 'Connect piano' : 'Try again'}
             </button>
           )}
         </div>
