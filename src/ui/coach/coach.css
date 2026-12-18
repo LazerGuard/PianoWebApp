@@ -1,0 +1,44 @@
+.coach-panel, .coach-progress-view { --coach-ink: #1f2937; --coach-mute: #6b7280; --coach-line: #e5e7eb; --coach-accent: #2563eb; --coach-acc: #2563eb; --coach-tempo: #d97706;
+  color: var(--coach-ink); font: 15px/1.45 system-ui, sans-serif; max-width: 640px; }
+.coach-title { font-size: 1.15rem; margin: 0 0 .6rem; }
+.coach-subtitle { font-size: 1rem; margin: 1.2rem 0 .5rem; }
+.coach-empty, .coach-note { color: var(--coach-mute); margin: .4rem 0; font-size: .9rem; }
+.coach-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.coach-task { border: 1px solid var(--coach-line); border-radius: 10px; padding: .7rem .85rem; background: #fff; }
+.coach-task--done { opacity: .75; }
+.coach-task__head { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.coach-chip { background: #f3f4f6; border-radius: 999px; padding: .05rem .55rem; font-size: .8rem; color: #374151; }
+.coach-task__reason { margin: .45rem 0; }
+.coach-progress { display: flex; align-items: center; gap: .3rem; margin-bottom: .5rem; }
+.coach-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #9ca3af; box-sizing: border-box; }
+.coach-dot--on { background: #16a34a; border-color: #16a34a; }
+.coach-progress__text { color: var(--coach-mute); font-size: .85rem; margin-left: .3rem; }
+.coach-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.coach-btn { font: inherit; padding: .35rem .8rem; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+.coach-btn:hover:not(:disabled) { background: #f9fafb; }
+.coach-btn:disabled { opacity: .6; cursor: default; }
+.coach-btn--primary { background: var(--coach-accent); border-color: var(--coach-accent); color: #fff; }
+.coach-btn--primary:hover:not(:disabled) { background: #1d4ed8; }
+.coach-btn--quiet { border-color: transparent; color: var(--coach-mute); }
+.coach-ai { margin-top: 1rem; }
+.coach-plan { margin-top: .6rem; padding: .6rem .85rem; background: #f8fafc; border-radius: 10px; }
+.coach-plan ol { margin: .4rem 0 0; padding-left: 1.2rem; }
+.coach-done { margin-top: 1rem; }
+.coach-done summary { cursor: pointer; color: var(--coach-mute); margin-bottom: .5rem; }
+
+.coach-chart { width: 100%; height: auto; display: block; }
+.coach-grid { stroke: var(--coach-line); stroke-width: 1; }
+.coach-axis { fill: var(--coach-mute); font-size: 11px; }
+.coach-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+.coach-line--acc { stroke: var(--coach-acc); }
+.coach-line--tempo { stroke: var(--coach-tempo); stroke-dasharray: 5 4; }
+.coach-pt--acc { fill: var(--coach-acc); }
+.coach-pt--tempo { fill: var(--coach-tempo); }
+.coach-legend { display: flex; gap: 1rem; font-size: .85rem; color: var(--coach-mute); }
+.coach-swatch { display: inline-block; width: 18px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: .3rem; }
+.coach-swatch--acc { border-color: var(--coach-acc); }
+.coach-swatch--tempo { border-color: var(--coach-tempo); border-top-style: dashed; }
+.coach-heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+.coach-cell { border-radius: 6px; padding: .25rem .3rem; min-height: 44px; display: flex; flex-direction: column; justify-content: space-between; color: #111827; cursor: default; }
+.coach-cell__n { font-size: .7rem; opacity: .7; }
+.coach-cell__v { font-weight: 600; text-align: right; font-size: .85rem; }
