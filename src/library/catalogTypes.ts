@@ -1,0 +1,1 @@
+export type CatalogEntry = { id: string; title: string; composer?: string; level: 1|2|3|4|5; key: string; tags: string[]; tempoBpm: number; timeSig: [number, number]; right?: string; left?: string; licence: string }
