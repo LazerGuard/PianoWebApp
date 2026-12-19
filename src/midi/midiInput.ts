@@ -20,6 +20,8 @@ export type MidiSnapshot = {
   selectedId?: string;
   selectedName?: string;
   connected: boolean; // selected device is present and open
+  /** Set when a remembered piano is not visible (e.g. after it slept); explains what to do in the current browser. */
+  deviceHint?: string;
   keyboardEnabled: boolean;
   keyboardOctave: number;
   latencyMs: number;
@@ -72,6 +74,8 @@ export class MidiManager {
   private stateListeners = new Set<() => void>();
   private detachKeyboard?: () => void;
   private initPromise?: Promise<void>;
+  private needsRebind = false;
+  private seenPorts = new Set<MIDIInput>();
 
   constructor() {
     const s = loadSettings();
@@ -156,9 +160,45 @@ export class MidiManager {
     return out;
   }
 
+  /**
+   * Fresh MIDIAccess: drop the old one, re-scan and re-attach. Use after a piano sleep/wake that left the app deaf.
+   * In Chrome/Edge this also rescues stale ports; Firefox may still need a restart to see a re-woken device.
+   */
+  async reconnect(): Promise<void> {
+    if (this.access) {
+      this.access.onstatechange = null;
+      for (const p of this.seenPorts) p.onstatechange = null;
+    }
+    this.seenPorts.clear();
+    this.detach();
+    this.access = undefined;
+    this.initPromise = undefined;
+    this.needsRebind = false;
+    await this.init();
+  }
+
+  private static portUp = (i: MIDIInput) => i.state === 'connected' && i.connection !== 'closed';
+
+  private hintFor(connected: boolean): string | undefined {
+    const { selectedId, selectedName } = this.snapshot;
+    if (connected || (!selectedId && !selectedName)) return undefined;
+    const name = selectedName ?? 'The piano';
+    if (isFirefox()) {
+      return `${name} is not visible. If the piano went to sleep or was switched off and on, Firefox cannot see it again until Firefox is restarted: switch the piano on, quit Firefox completely (all windows) and reopen this page. Chrome or Edge reconnect automatically. You can also press Reconnect.`;
+    }
+    return `${name} is not connected. Switch it on or re-plug the USB cable; Chrome and Edge reconnect automatically. If nothing happens, press Reconnect.`;
+  }
+
   /** Re-scan devices; re-attach the remembered device if it (re)appeared. */
   private refresh() {
     const inputs = this.listInputs();
+    // Per-port events (state and connection changes), in case MIDIAccess misses them.
+    for (const i of inputs) {
+      if (!this.seenPorts.has(i)) {
+        this.seenPorts.add(i);
+        i.onstatechange = () => this.refresh();
+      }
+    }
     const infos = inputs.map((i) => ({ id: i.id, name: i.name ?? 'MIDI input', manufacturer: i.manufacturer ?? undefined, connected: i.state === 'connected' }));
     const { selectedId, selectedName } = this.snapshot;
     // Prefer exact id, then same name (ids can change after replug on some platforms), then the only device.
@@ -168,9 +208,15 @@ export class MidiManager {
       const connected = inputs.filter((i) => i.state === 'connected');
       if (connected.length === 1) want = connected[0];
     }
-    if (want && want !== this.attached) this.attach(want, !selectedId && !selectedName);
+    // The attached port going away (or closing) means the handler may be dead: force a full re-bind when it is back.
+    if (this.attached && !MidiManager.portUp(this.attached)) this.needsRebind = true;
+    if (want && (want !== this.attached || this.needsRebind)) {
+      this.needsRebind = false;
+      this.attach(want, !selectedId && !selectedName);
+    }
     if (this.attached && this.attached.state !== 'connected') this.detach();
-    this.set({ inputs: infos, connected: !!this.attached && this.attached.state === 'connected' });
+    const connected = !!this.attached && MidiManager.portUp(this.attached);
+    this.set({ inputs: infos, connected, deviceHint: this.hintFor(connected) });
   }
 
   private attach(input: MIDIInput, remember: boolean) {
@@ -182,10 +228,14 @@ export class MidiManager {
       const ev = parseMidiMessage(e.data, raw, this.snapshot.latencyMs);
       if (ev) this.bus.emit(ev);
     };
-    // Opening is implicit when setting onmidimessage, but be explicit for Firefox.
-    input.open?.().catch(() => undefined);
+    // Opening is implicit when setting onmidimessage, but be explicit (Firefox, and ports that were closed by a sleep).
+    try {
+      input.open?.()?.catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
     if (remember) saveSettings({ midiInputId: input.id, midiInputName: input.name ?? undefined });
-    this.set({ selectedId: input.id, selectedName: input.name ?? undefined, connected: input.state === 'connected' });
+    this.set({ selectedId: input.id, selectedName: input.name ?? undefined, connected: MidiManager.portUp(input) });
   }
 
   private detach() {
