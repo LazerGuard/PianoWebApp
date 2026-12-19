@@ -2,7 +2,7 @@ import type { MidiSnapshot } from '../../midi/midiInput';
 import type { Route } from './router';
 import { routeHref } from './router';
 import { getMidi } from '../../midi';
-import { canConnect, midiStatus } from './status';
+import { canConnect, canReconnect, midiStatus } from './status';
 
 type Props = { route: Route; midi: MidiSnapshot; lastSongId?: string };
 
@@ -47,6 +47,11 @@ export function TopBar({ route, midi, lastSongId }: Props) {
       {canConnect(midi) && (
         <button type="button" className="app-btn app-btn--primary app-connect" onClick={() => void getMidi().init()} data-testid="connect-piano">
           Connect piano
+        </button>
+      )}
+      {canReconnect(midi) && (
+        <button type="button" className="app-btn app-connect" onClick={() => void getMidi().reconnect()} data-testid="reconnect-piano-top" title={midi.deviceHint}>
+          Reconnect
         </button>
       )}
     </header>

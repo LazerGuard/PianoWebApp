@@ -10,6 +10,8 @@ export type UseMidi = MidiSnapshot & {
   retry: () => void;
   /** Ask for MIDI access; call from a click. */
   connect: () => void;
+  /** Fresh MIDIAccess + re-scan + re-attach (after the piano slept). */
+  reconnect: () => void;
 };
 
 /**
@@ -38,5 +40,6 @@ export function useMidi(onEvent?: InputListener, opts: { keyboard?: boolean } = 
     setLatency: (ms) => m.setLatency(ms),
     retry: () => void m.init(),
     connect: () => void m.init(),
+    reconnect: () => void m.reconnect(),
   };
 }

@@ -9,7 +9,7 @@ import { PHOTO_MODELS } from '../../photo/claude';
 import { loadPhotoSettings, savePhotoModel } from '../../photo/settings';
 import { ApiKeySettings } from '../photo/ApiKeySettings';
 import { getAudioContext } from '../practice';
-import { midiStatus } from './status';
+import { canReconnect, midiStatus } from './status';
 
 const TOLERANCES: { value: number; label: string; hint: string }[] = [
   { value: 0.7, label: 'Strict', hint: 'tight timing windows, for polishing' },
@@ -63,6 +63,7 @@ export function SettingsPage() {
           <span className="app-midi-dot" aria-hidden /> {status.text}
         </p>
         {midi.error && <p className="app-muted">{midi.error}</p>}
+        {midi.deviceHint && <p className="app-muted">{midi.deviceHint}</p>}
         <div className="app-row">
           <label className="app-field">
             <span>Input device</span>
@@ -79,6 +80,11 @@ export function SettingsPage() {
           {(midi.status === 'idle' || midi.status === 'denied' || midi.status === 'error') && (
             <button type="button" className="app-btn app-btn--primary" onClick={midi.connect}>
               {midi.status === 'idle' ? 'Connect piano' : 'Try again'}
+            </button>
+          )}
+          {midi.status === 'ready' && (
+            <button type="button" className={`app-btn${canReconnect(midi) ? ' app-btn--primary' : ''}`} onClick={midi.reconnect} data-testid="reconnect-piano">
+              Reconnect
             </button>
           )}
         </div>
