@@ -19,7 +19,9 @@
 import { playableNotes } from '../core/music';
 import type { HandsSetting, MatchRecord, MatchResultKind, PlayedNote, ScoreNote, SessionJump, Song } from '../core/types';
 import { buildIndex } from '../detect/index';
-import { createTracker, type Tracker, type TrackerOptions, type TrackerResult } from '../detect/tracker';
+import { createTracker, JUMP_CONFIRM_EVENTS, JUMP_MARGIN_EVENTS, type Tracker, type TrackerOptions, type TrackerResult } from '../detect/tracker';
+
+export { JUMP_CONFIRM_EVENTS, JUMP_MARGIN_EVENTS };
 
 /** Played notes within this many ms of the previous one form one chord (ordered by pitch for the alignment). */
 export const CHORD_MS = 90;
@@ -69,6 +71,16 @@ export const RELOCATE_TRAILING_NOTES = 3;
 export const CHOOSE_TOLERANCE = 1;
 /** Unanchored segments up to this many notes are searched against the whole song (repeats). */
 export const FULL_SEARCH_MAX_NOTES = 40;
+/**
+ * The shown position (cursor, "Bar" counter, provisional bars) moves on to the next chord(s) as the
+ * player plays on (a played chord matching there), but a move anywhere else (a jump back or ahead, the
+ * other copy of a repeated passage) is only shown once at least JUMP_CONFIRM_EVENTS of the latest played
+ * chords match consecutive chords there exactly, at one place only, and at least JUMP_MARGIN_EVENTS of
+ * them (the first included) could not have been played going on from the shown place. One wrong or extra
+ * note therefore never moves the display, and it cannot flip between two places.
+ */
+/** At most this many of the latest played chords are used to single out the place of a jump. */
+export const JUMP_SEARCH_EVENTS = 8;
 
 // Alignment scores (maximised).
 const MATCH = 2;
@@ -167,9 +179,41 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     if (l) l.push(i); else barNotes.set(n.measure, [i]);
   });
 
+  // Score chords (distinct onsets) and, for repeated bars, the chords that are the same music elsewhere.
+  const onsets: number[] = [];
+  const chordOfS: number[] = [];
+  for (const n of S) {
+    if (!onsets.length || n.onsetBeats - onsets[onsets.length - 1] > 1e-6) onsets.push(n.onsetBeats);
+    chordOfS.push(onsets.length - 1);
+  }
+  const chordPitches: Set<number>[] = onsets.map(() => new Set());
+  const chordMeasure: number[] = onsets.map(() => 0);
+  S.forEach((n, i) => { chordPitches[chordOfS[i]].add(n.pitch); chordMeasure[chordOfS[i]] = n.measure; });
+  const barStart = new Map(song.measures.map((m) => [m.index, m.startBeats]));
+  const barKey = new Map<number, string>();
+  for (const [m, idx] of barNotes) barKey.set(m, idx.map((i) => `${S[i].pitch}@${(S[i].onsetBeats - (barStart.get(m) ?? 0)).toFixed(3)}`).join(','));
+  const equivChords: number[][] = onsets.map((on, c) => {
+    const key = barKey.get(chordMeasure[c]);
+    const off = (on - (barStart.get(chordMeasure[c]) ?? 0)).toFixed(3);
+    const out: number[] = [];
+    onsets.forEach((on2, c2) => {
+      if (c2 === c || (barKey.get(chordMeasure[c2]) === key && (on2 - (barStart.get(chordMeasure[c2]) ?? 0)).toFixed(3) === off)) out.push(c2);
+    });
+    return out;
+  });
+  /** Last score chord at or before `beat` (-1 before the first). */
+  const chordAtBeat = (beat: number) => {
+    let lo = 0, hi = onsets.length - 1, r = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (onsets[mid] <= beat + 1e-6) { r = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return r;
+  };
+
   let track = opts.track;
   if (!track) {
-    const tracker: Tracker = createTracker(buildIndex([song]), { ...opts.tracker, songId: song.id, hands: hands === 'both' ? undefined : hands });
+    const tracker: Tracker = createTracker(buildIndex([song]), { stickyReport: false, ...opts.tracker, songId: song.id, hands: hands === 'both' ? undefined : hands });
     track = (n) => tracker.onNote(n);
   }
 
@@ -177,12 +221,20 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   const segments: { firstBar: number; lastBar: number; startMs: number }[] = [];
   let seg: Segment = newSegment();
   let provisional: BarPass[] = [];
-  let position: FollowPosition | undefined;
+  let position: FollowPosition | undefined; // shown (see JUMP_CONFIRM_EVENTS)
+  let here: FollowPosition | undefined; // the alignment's own place: used for the timing of pauses and silences
   let version = 0;
   let count = 0;
   let lastNoteMs: number | undefined;
   let nextId = 1;
   let state: FollowState = { passes: [], version: 0 };
+  // The shown place (see JUMP_CONFIRM_EVENTS): its chord, the played chord count and time when it was last
+  // confirmed, and whether it is locked on (moves are free until the player is followed for a few chords).
+  // ev: the last shown place reached on clear evidence (two matching chords in a row, or a confirmed jump);
+  // a jump is looked for in the chords played since then.
+  let shown: { chord: number; event: number; ms: number; locked: boolean; ev: { chord: number; ms: number } } | undefined;
+  let eventNo = 0; // played chords (notes within CHORD_MS of the previous one are one chord)
+  const recent: PlayedNote[] = []; // the latest played notes, for jumpPlace
 
   const publish = () => {
     version++;
@@ -543,6 +595,176 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     return undefined;
   };
 
+  /** Played chords (notes within CHORD_MS of the previous one) of P, as indices into P. */
+  const playedChords = (P: Played[]): number[][] => {
+    const groups: number[][] = [];
+    let maxMs = -Infinity;
+    P.forEach((pl, k) => {
+      if (!groups.length || pl.note.onMs - maxMs > CHORD_MS) groups.push([]);
+      groups[groups.length - 1].push(k);
+      maxMs = Math.max(maxMs, pl.note.onMs);
+    });
+    return groups;
+  };
+  const opsByNote = (P: Played[], al: Alignment) => {
+    const opOf: (Op | undefined)[] = new Array(P.length);
+    for (const o of al.ops) if (o.p >= 0) opOf[o.p] = o;
+    return opOf;
+  };
+
+  /**
+   * The trailing run of played chords (all played after `afterMs`) whose notes all match, chord after
+   * chord, consecutive score chords: its length, its last score chord and the pitches of each played chord.
+   */
+  const trailingRun = (P: Played[], al: Alignment | undefined, afterMs: number): { n: number; end: number; pitches: number[][] } => {
+    const none = { n: 0, end: -1, pitches: [] };
+    if (!al || !P.length) return none;
+    const opOf = opsByNote(P, al);
+    const groups = playedChords(P);
+    let n = 0, end = -1, nextLo = Infinity;
+    const pitches: number[][] = [];
+    for (let g = groups.length - 1; g >= 0; g--) {
+      const ks = groups[g];
+      if (ks.some((k) => P[k].note.onMs <= afterMs)) break;
+      let lo = Infinity, hi = -Infinity;
+      if (!ks.every((k) => opOf[k]?.kind === 'match')) break;
+      for (const k of ks) { const c = chordOfS[opOf[k]!.s]; lo = Math.min(lo, c); hi = Math.max(hi, c); }
+      if (hi - lo > 1 || (n > 0 && hi !== nextLo - 1)) break; // (a fast pair of chords may merge into one played chord)
+      if (n === 0) end = hi;
+      n++;
+      nextLo = lo;
+      pitches.unshift(ks.map((k) => P[k].note.pitch));
+    }
+    return n ? { n, end, pitches } : none;
+  };
+
+  /** Score chords matched by notes of the latest played chord. */
+  const latestMatches = (P: Played[], al: Alignment | undefined): Set<number> => {
+    const out = new Set<number>();
+    if (!al || !P.length) return out;
+    let k = P.length - 1;
+    let minMs = P[k].note.onMs;
+    while (k > 0 && minMs - P[k - 1].note.onMs <= CHORD_MS) { k--; minMs = Math.min(minMs, P[k].note.onMs); }
+    for (const o of al.ops) if (o.p >= k && o.kind === 'match') out.add(chordOfS[o.s]);
+    return out;
+  };
+
+  /**
+   * How many of the played chords fit, in order, the chords right after `chord` (or a copy of it), as the
+   * player would have played them going on from there (a wrong or extra chord, or one missed score chord,
+   * in between)?
+   */
+  const continuationFit = (pitches: number[][], chord: number) => continuationFlags(pitches, chord).filter(Boolean).length;
+  /** Which of the played chords fit (see continuationFit), for the copy of `chord` they fit best. */
+  const continuationFlags = (pitches: number[][], chord: number): boolean[] => {
+    let best: boolean[] = pitches.map(() => false), bestN = 0;
+    const fits = (ps: number[], at: number) => at < onsets.length && ps.every((p) => chordPitches[at].has(p));
+    for (const e of equivChords[chord]) {
+      let c = e + 1, n = 0;
+      const flags = pitches.map((ps) => {
+        if (fits(ps, c)) { c++; n++; return true; }
+        if (fits(ps, c + 1)) { c += 2; n++; return true; }
+        return false;
+      });
+      if (n > bestN) { best = flags; bestN = n; }
+    }
+    return best;
+  };
+
+  /**
+   * Where the chords played since the last clearly reached place (at least JUMP_CONFIRM_EVENTS, at most JUMP_SEARCH_EVENTS of the
+   * latest) match consecutive score chords exactly, at one place only (copies of a repeated passage count as
+   * one place), not as a continuation of the shown place. Prefers `raw` among copies, then the nearest
+   * copy before the shown place.
+   */
+  const jumpPlace = (raw: number): number | undefined => {
+    if (!shown) return undefined;
+    const { ms: afterMs, chord: from } = shown.ev;
+    const ev: number[][] = [];
+    let maxMs = -Infinity;
+    for (const n of recent) {
+      if (n.onMs <= afterMs) continue;
+      if (!ev.length || n.onMs - maxMs > CHORD_MS) ev.push([]);
+      ev[ev.length - 1].push(n.pitch);
+      maxMs = Math.max(maxMs, n.onMs);
+    }
+    const cs = shown.chord;
+    // which of these chords the player could have played going on from that place
+    const cont = continuationFlags(ev, from);
+    for (let k = JUMP_CONFIRM_EVENTS; k <= Math.min(ev.length, JUMP_SEARCH_EVENTS); k++) {
+      const last = ev.slice(-k);
+      // (the first of them must not be one the player could have played going on: that is where the jump starts)
+      if (cont[ev.length - k] || k - cont.slice(-k).filter(Boolean).length < JUMP_MARGIN_EVENTS) continue;
+      const ends: number[] = [];
+      for (let c = k - 1; c < onsets.length; c++) {
+        let ok = true;
+        for (let i = 0; i < k && ok; i++) ok = last[k - 1 - i].every((p) => chordPitches[c - i].has(p));
+        if (ok) ends.push(c);
+      }
+      if (!ends.length) return undefined; // more chords will not help
+      if (!ends.every((c) => equivChords[ends[0]].includes(c))) continue; // several places: wait for more
+      if (ends.includes(raw)) return raw;
+      const before = ends.filter((c) => c <= cs);
+      return before.length ? before[before.length - 1] : ends[0];
+    }
+    return undefined;
+  };
+
+  /**
+   * Decide the shown chord from the aligned ("raw") chord: see JUMP_CONFIRM_EVENTS. Returns the shown chord
+   * and whether it is held back from the raw one.
+   */
+  const holdChord = (P: Played[], al: Alignment | undefined, raw: number): { chord: number; holding: boolean } | undefined => {
+    if (raw < 0) return shown ? { chord: shown.chord, holding: false } : undefined;
+    const lastMs = P.length ? P[P.length - 1].note.onMs : (lastNoteMs ?? 0);
+    const accept = (c: number, locked: boolean, clear = true) => {
+      // event / ms: when the place was reached (chords played without moving on, e.g. wrong notes, still count)
+      if (shown && shown.chord === c) shown = { ...shown, locked: shown.locked || locked };
+      else shown = { chord: c, event: eventNo, ms: lastMs, locked, ev: clear || !shown ? { chord: c, ms: lastMs } : shown.ev };
+      return { chord: c, holding: !equivChords[raw].includes(c) };
+    };
+    if (!shown || !shown.locked) {
+      // still locking on: follow the alignment freely until it has matched a few chords in a row
+      const all = trailingRun(P, al, -Infinity);
+      return accept(raw, all.n >= JUMP_CONFIRM_EVENTS && all.end === raw);
+    }
+    const cs = shown.chord;
+    const run = trailingRun(P, al, shown.ms);
+    const runN = run.end === raw ? run.n : 0;
+    // playing on: at most one score chord per played chord since the shown place was reached (not counting
+    // late notes of the shown chord itself), plus one skipped chord once two chords in a row match
+    let late = 0;
+    if (al) {
+      const opOf = opsByNote(P, al);
+      for (const g of playedChords(P)) {
+        if (g.every((k) => P[k].note.onMs > shown!.ms && opOf[k]?.kind === 'match' && chordOfS[opOf[k]!.s] === cs)) late++;
+      }
+    }
+    const lim = Math.max(0, eventNo - shown.event - late) + (runN >= 2 ? 1 : 0);
+    const fits = (x: number, e: number) => {
+      const d = x - e;
+      return (d >= 0 && d <= lim) || (d === -1 && chordMeasure[x] === chordMeasure[e]); // or a small correction within the bar
+    };
+    // playing on: only when a note of the latest played chord matches there (a wrong note does not move it on)
+    const hit = latestMatches(P, al);
+    const onTo = (x: number) => {
+      const correction = x === cs - 1 && chordMeasure[x] === chordMeasure[cs];
+      return equivChords[cs].includes(x) || correction || equivChords[x].some((c) => hit.has(c)) ? accept(x, true, runN >= 2) : undefined;
+    };
+    let r: { chord: number; holding: boolean } | undefined;
+    if (fits(raw, cs) && (r = onTo(raw))) return r;
+    // the same music right after the shown place: stay on the shown copy of a repeated passage
+    for (const x of equivChords[raw]) if (x !== raw && fits(x, cs) && (r = onTo(x))) return r;
+    // the continuation of another copy of the shown bar (the alignment settled on that copy)
+    for (const e of equivChords[cs]) if (e !== cs && fits(raw, e) && (r = onTo(raw))) return r;
+    // anywhere else: only on clear evidence
+    if (runN >= JUMP_CONFIRM_EVENTS && runN - continuationFit(run.pitches, cs) >= JUMP_MARGIN_EVENTS) return accept(raw, true);
+    // the alignment has not moved there yet, but the last chords single out one place
+    const j = jumpPlace(raw);
+    if (j !== undefined) return accept(j, true);
+    return { chord: cs, holding: !equivChords[raw].includes(cs) };
+  };
+
   /** Re-align the open segment: freeze bars that are final, show the left ones provisionally. */
   const refresh = (trackerAmbiguous: boolean, depth = 0) => {
     provisional = [];
@@ -558,7 +780,10 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     const pin = pinOf(seg);
     const tracked = pin !== undefined || seg.anchor !== undefined;
     if (!P.length || !tracked) {
-      position = pin !== undefined ? positionAt(-1, pin) : position;
+      const c = pin !== undefined ? chordAtBeat(pin) : -1;
+      if (c >= 0) here = positionAtChord(c);
+      const h = pin !== undefined ? holdChord(P, undefined, c) : undefined;
+      if (h) position = positionAtChord(h.chord);
       return;
     }
     const al = align(P, seg.anchor, seg.anchor === undefined ? pin : undefined);
@@ -604,6 +829,12 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       for (const t of times) if (t - t0 > CHORD_MS) { c++; t0 = t; }
       placedAfter.set(m, c);
     }
+    // the shown position: the last placed note, unless that is not (yet) a believable move
+    let rawS = -1;
+    for (const o of al.ops) if (isPlaced(o)) rawS = o.s;
+    const rawChord = rawS >= 0 ? chordOfS[rawS] : pin !== undefined ? chordAtBeat(pin) : -1;
+    if (rawChord >= 0) here = positionAtChord(rawChord);
+    const h = holdChord(P, al, rawChord);
     const canFreeze = (!tied && !seg.pending) || P.length > MAX_OPEN_NOTES;
     let frozenUpTo: number | undefined;
     const pts = pointsOf(P, al);
@@ -625,7 +856,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
           finals.push(pass);
           noteSegmentBars(m, pass.startMs);
         }
-      } else if (!edgeSkip) {
+      } else if (!edgeSkip && !h?.holding) {
+        // (while the shown place holds, bars are not shown as left)
         provisional.push(makePass(b, pts, false, lastMs, firstS));
       }
     }
@@ -651,20 +883,12 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       const lastBeat = seg.ctx.length ? seg.ctx[seg.ctx.length - 1].beat : 0;
       seg.ctx = seg.ctx.filter((c) => c.beat >= lastBeat - 2 * TIMING_CONTEXT_BEATS);
     }
-    // position: the last placed note
-    let lastS = -1;
-    for (const o of al.ops) if (isPlaced(o)) lastS = o.s;
-    position = positionAt(lastS, pin);
+    if (h) position = positionAtChord(h.chord);
   };
 
-  const positionAt = (lastS: number, fallbackBeat: number | undefined): FollowPosition | undefined => {
-    const beat = lastS >= 0 ? S[lastS].onsetBeats : fallbackBeat;
-    if (beat === undefined) return position;
-    const ni = firstIdxAfterBeat(beat);
-    const nextBeat = ni < S.length ? S[ni].onsetBeats : undefined;
-    const expected = nextBeat === undefined ? [] : S.filter((x) => Math.abs(x.onsetBeats - nextBeat) < 0.01).map((x) => x.pitch);
-    const measure = lastS >= 0 ? S[lastS].measure : (song.measures.filter((m) => m.startBeats <= beat + 1e-6).pop()?.index ?? 1);
-    return { measure, beat, nextBeat, expected };
+  const positionAtChord = (c: number): FollowPosition => {
+    const next = c + 1 < onsets.length ? c + 1 : undefined;
+    return { measure: chordMeasure[c], beat: onsets[c], nextBeat: next === undefined ? undefined : onsets[next], expected: next === undefined ? [] : [...chordPitches[next]].sort((a, b) => a - b) };
   };
 
   /**
@@ -706,7 +930,7 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   /** Silence that closes the open segment: longer when the player is slow and the next note is far away. */
   const silenceLimit = () => {
     const mpb = seg.msPerBeat;
-    const gap = position?.nextBeat !== undefined ? position.nextBeat - position.beat : 1;
+    const gap = here?.nextBeat !== undefined ? here.nextBeat - here.beat : 1;
     if (!mpb) return SILENCE_CLOSE_MS;
     return Math.min(SILENCE_CLOSE_MAX_MS, Math.max(SILENCE_CLOSE_MS, mpb * (gap + SILENCE_EXTRA_BEATS)));
   };
@@ -719,8 +943,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     const gap = note.onMs - prev.note.onMs;
     if (gap <= CHORD_MS) return !!prev.pause;
     const mpb = seg.msPerBeat;
-    if (!mpb || !position) return false;
-    const expected = Math.max(0, (position.nextBeat ?? position.beat + 1) - position.beat) * mpb;
+    if (!mpb || !here) return false;
+    const expected = Math.max(0, (here.nextBeat ?? here.beat + 1) - here.beat) * mpb;
     return gap - expected > Math.max(PAUSE_MIN_MS, PAUSE_BEATS * mpb);
   };
 
@@ -730,6 +954,9 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     const idx = playedIndex ?? count;
     count++;
     if (lastNoteMs !== undefined && note.onMs - lastNoteMs >= silenceLimit() && (seg.notes.length || seg.firstBar !== undefined)) closeSegment();
+    if (lastNoteMs === undefined || note.onMs - lastNoteMs > CHORD_MS) eventNo++;
+    recent.push(note);
+    if (recent.length > 64) recent.splice(0, 32);
     lastNoteMs = note.onMs;
     const r = track!(note);
     const played: Played = { note, idx, pause: pauseBefore(note) };
@@ -763,6 +990,7 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   const finish = (): FollowState => {
     if (seg.notes.length || seg.firstBar !== undefined) closeSegment();
     position = undefined;
+    here = undefined;
     return publish();
   };
 

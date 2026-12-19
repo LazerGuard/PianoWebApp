@@ -132,18 +132,20 @@ describe('position tracking', () => {
     expect(reported).toBeGreaterThanOrEqual(n - 2);
   });
 
-  it('follows noisy jumps back within 5 notes in most trials', () => {
-    let ok = 0, n = 0, chordNotes = 0;
+  it('follows noisy jumps back within 5 notes (two hands: 8 notes) in most trials', () => {
+    // The reported place only moves elsewhere after JUMP_CONFIRM_EVENTS played chords matched there; with
+    // two hands a chord is two notes, so those trials get up to 8 notes (about 4 chords).
+    let ok = 0, n = 0, within5 = 0;
     for (const hands of ['R', 'L', 'both'] as const) {
       for (let t = 0; t < 27; t++) {
         const [id, end, to] = JUMPS[t % JUMPS.length];
         const r = jumpTrial(song(id), hands, end, to, 100 + t);
         n++;
-        if (r.followedAt > 0 && r.followedAt <= 5) ok++;
-        else if (hands === 'both' && r.followedAt > 0 && r.followedAt <= 8) chordNotes++;
+        if (r.followedAt > 0 && r.followedAt <= 5) within5++;
+        if (r.followedAt > 0 && r.followedAt <= (hands === 'both' ? 8 : 5)) ok++;
       }
     }
-    console.log(`jump followed within 5 notes: ${ok}/${n} (+${chordNotes} two-hand trials within 8 notes)`);
+    console.log(`jump followed within 5 notes (two hands 8): ${ok}/${n} (${within5} within 5 notes)`);
     expect(ok / n).toBeGreaterThanOrEqual(0.85);
   });
 

@@ -9,7 +9,8 @@ on your computer.
 
 - **Follow mode (default)** – no Start button: just play, from any bar. The app follows where you are in the
   piece (jumps back and forth, repeats) and marks each bar in the sheet music green / amber / red as soon as you
-  move on ("Bar 5: 7/8"). Rhythm is judged against your own tempo, so slow or free playing is fine. A session
+  move on ("Bar 5: 7/8"). The position moves on as you play on, but only jumps to another place after
+  three matching chords there, so a wrong or extra note never makes it jump. Rhythm is judged against your own tempo, so slow or free playing is fine. A session
   starts with the first note and is saved after 20 seconds of silence, so the coach and the progress views
   pick it up.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode

@@ -54,6 +54,12 @@ export type TrackerOptions = {
   lostNotes?: number; // notes below lostScore before the tracker lets go
   maxIndexCandidates?: number;
   beam?: number;
+  /**
+   * Report a sticky position (default true): moving on to the next chord(s) is reported at once, any other
+   * move within the song only after JUMP_CONFIRM_EVENTS played chords in a row matched at the new place
+   * (and `jumped` then marks that move). Off: the raw best place is reported on every note.
+   */
+  stickyReport?: boolean;
 };
 
 export type Tracker = {
@@ -72,13 +78,25 @@ type Hyp = {
 type Move = 'start' | 'forward' | 'hands' | 'jump' | 'song';
 type Anchor = { v: number; pos: number; songIdx: number; beat: number; measure: number; count: number };
 
+/**
+ * The reported position follows the player on to the next chord(s) at once, but a move anywhere else in
+ * the same song (a jump, the other copy of a repeated passage) is only reported once the tracker has
+ * picked the new place for this many played chords in a row, matching each of them (see `stickyReport`).
+ * Follow mode uses the same number for its cursor and bar display.
+ */
+export const JUMP_CONFIRM_EVENTS = 3;
+/** ...and, counted back from the latest chord, by at least this many chords more than at the reported place. */
+export const JUMP_MARGIN_EVENTS = 2;
+/** The reported place is held only once the tracker has followed one place for this many played chords. */
+export const STICKY_AFTER_EVENTS = 4;
+
 const EMPTY: TrackerResult = { status: 'listening', confidence: 0, candidates: [] };
 
 export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tracker {
   const o = {
     chordMs: DEFAULT_CHORD_MS, windowEvents: 16, jumpPenalty: 0.5, songSwitchPenalty: 2, handsSwitchPenalty: 0.3, rhythmWeight: 0.8,
     tieEps: 0.1, aliveMargin: 0.3, reportScore: 0.8, lostScore: 0.6, lostNotes: 5,
-    maxIndexCandidates: 24, beam: 8, recentEvents: 3, missPenalty: 0.7, segmentEvents: 3, segmentNotes: 4, segmentMargin: 0.3, stableEvents: 6, holdPenalty: 0.8, ...opts,
+    maxIndexCandidates: 24, beam: 8, stickyReport: true, recentEvents: 3, missPenalty: 0.7, segmentEvents: 3, segmentNotes: 4, segmentMargin: 0.3, stableEvents: 6, holdPenalty: 0.8, ...opts,
   };
   const prm: AlignParams = { ...DEFAULT_ALIGN, ...opts.align };
   const M = o.windowEvents;
@@ -98,6 +116,10 @@ export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tr
   let stableSince = 0; // event count when the tracked place last moved discontinuously
   let songSince = 0; // event count when the tracked song last changed
   let result: TrackerResult = EMPTY;
+  // sticky report (see stickyReport): the reported place, and a place it may move to once confirmed
+  type Shown = { v: number; pos: number; songIdx: number; beat: number; measure: number; event: number; since: number; tied: Anchor[]; held: boolean };
+  let shown: Shown | undefined;
+  let cand: { v: number; pos: number; event: number; count: number; startMs: number } | undefined;
 
   const setSong = (songId?: string, hands?: HandsSetting) => {
     restrictSong = songId === undefined ? undefined : index.songIdx.get(songId);
@@ -114,6 +136,7 @@ export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tr
   };
   const reset = () => {
     events = []; eventCount = 0; stableSince = 0; songSince = 0; alive = []; beam = []; chosen = undefined; prevTied = []; lostCount = 0; result = EMPTY;
+    shown = undefined; cand = undefined;
   };
   setSong(opts.songId, opts.hands);
 
@@ -269,7 +292,7 @@ export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tr
     let jumped: SessionJump | undefined;
     // the player stopped matching anything known around here (e.g. switched songs): search afresh
     if (!best || best.S < o.lostScore) lostCount++; else lostCount = 0;
-    if (lostCount >= o.lostNotes) { alive = []; chosen = undefined; prevTied = []; }
+    if (lostCount >= o.lostNotes) { alive = []; chosen = undefined; prevTied = []; shown = undefined; cand = undefined; }
 
     let pick: Hyp | undefined;
     let tied: Hyp[] = [];
@@ -307,6 +330,78 @@ export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tr
       beam = dedup.slice(0, o.beam).map((h) => ({ v: h.v, pos: h.pos, songIdx: h.songIdx, beat: h.beat, measure: h.measure, count: eventCount }));
     }
 
+    // 3b. sticky report: hold the reported place unless the player plays on from it or a move is confirmed
+    let rep: { v: number; pos: number; beat: number; measure: number } | undefined = pick;
+    if (pick && o.stickyReport) {
+      const p = pick;
+      jumped = undefined; // only a confirmed move of the reported place is a jump
+      const nh = p.hit.length;
+      const lastHit = nh > 0 && p.hit[nh - 1] === 1;
+      const lim = (s: Shown) => eventCount - s.event + (lastHit && nh >= 2 && p.hit[nh - 2] === 1 ? 1 : 0);
+      const take = (jump: boolean) => {
+        const since = jump || !shown ? eventCount : shown.since;
+        // holding starts once a place was followed for a while (until then the tracker is still locking on)
+        const held = !!shown && shown.songIdx === p.songIdx && (shown.held || eventCount - since >= STICKY_AFTER_EVENTS);
+        // (event: when the place was reached, so chords played without moving on, e.g. wrong notes, still
+        // count; but not a late note of the reported chord itself, played just over chordMs after the others)
+        const e = events[events.length - 1], pv = index.variants[p.v];
+        const ofChord = (e.m0 & ~pv.m0[p.pos]) === 0 && (e.m1 & ~pv.m1[p.pos]) === 0 && (e.m2 & ~pv.m2[p.pos]) === 0;
+        const event = shown && !jump && shown.v === p.v && shown.pos === p.pos && !ofChord ? shown.event : eventCount;
+        shown = { v: p.v, pos: p.pos, songIdx: p.songIdx, beat: p.beat, measure: p.measure, event, since, tied: prevTied, held };
+        cand = undefined;
+      };
+      const pv = index.variants[p.v];
+      const posAt = (beat: number) => {
+        let lo = 0, hi = pv.n - 1, r = -1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (pv.beat[mid] <= beat + 1e-6) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+        return r;
+      };
+      if (!shown || shown.songIdx !== p.songIdx || !shown.held) take(!shown || !continuity(p, { ...shown, count: shown.event }));
+      else {
+        const s = shown;
+        // playing on from the reported place (or a copy of it): one chord per played chord; into the next bar only on a match
+        // (from an equally good copy of the reported place: only within its bar, crossing into the copy's next bar is a move)
+        const onFrom = (a: { beat: number; measure: number }, copy: boolean) => {
+          const d = p.pos - posAt(a.beat);
+          if (p.measure === a.measure) return d >= -2 && d <= lim(s);
+          return !copy && d >= 0 && d <= eventCount - s.event && lastHit;
+        };
+        if (onFrom(s, false) || s.tied.some((a) => onFrom(a, true))) take(false);
+        else {
+          // support: played chords in a row that match there. For a move back or far ahead, counted back
+          // from the latest (the chords played before the tracker moved there count too); a place a little
+          // ahead would count the chords played at the reported place, so there only chords since count.
+          const from: Anchor = { v: s.v, pos: s.pos, songIdx: s.songIdx, beat: s.beat, measure: s.measure, count: s.event };
+          const ahead = p.beat > s.beat && (p.measure <= s.measure + 1 || !!continuity(p, from));
+          const runOf = (h: Hyp) => {
+            let r = 0;
+            while (r < h.hit.length && h.hit[h.hit.length - 1 - r] === 1) r++;
+            return r;
+          };
+          let run = 0;
+          if (!ahead) {
+            run = runOf(p);
+            // ...and clearly better than as the continuation of the reported place
+            let cont = 0;
+            for (const h of dedup) if (h !== p && continuity(h, from)) cont = Math.max(cont, runOf(h));
+            if (run - cont < JUMP_MARGIN_EVENTS) run = 0;
+          }
+          if (cand && cand.v === p.v && p.pos >= cand.pos && p.pos - cand.pos <= 2 + eventCount - cand.event) {
+            if (eventCount > cand.event && lastHit) cand.count++;
+            cand.pos = p.pos;
+            cand.event = eventCount;
+          } else cand = { v: p.v, pos: p.pos, event: eventCount, count: lastHit ? 1 : 0, startMs: note.onMs };
+          if (!lastHit) cand.count = 0;
+          cand.count = Math.max(cand.count, run);
+          // (a little further on in the next bar, e.g. after a wrong note at the bar line, is not a jump)
+          if (cand.count >= JUMP_CONFIRM_EVENTS) {
+            jumped = !ahead && p.measure !== s.measure && eventCount - s.since >= o.stableEvents ? { atMs: cand.startMs, fromMeasure: s.measure, toMeasure: p.measure } : undefined;
+            take(!ahead);
+          } else rep = s;
+        }
+      }
+    }
+
     // 4. report
     const candidates: DetectCandidate[] = [];
     const seen = new Set<string>();
@@ -327,10 +422,11 @@ export function createTracker(index: DetectIndex, opts: TrackerOptions = {}): Tr
     const margin = rival ? Math.max(0, Math.min(1, (pick.A - rival.A) / 1.5)) : 1;
     let confidence = q * (0.5 + 0.5 * margin);
     if (tied.some((t) => t.songIdx === pick!.songIdx)) confidence *= 0.85;
-    const v = index.variants[pick.v];
+    const at = rep ?? pick;
+    const v = index.variants[at.v];
     result = {
       status: 'tracking',
-      songId: v.songId, hands: v.hands, measure: pick.measure, eventIndex: pick.pos, beat: pick.beat,
+      songId: v.songId, hands: v.hands, measure: at.measure, eventIndex: at.pos, beat: at.beat,
       confidence: Math.round(confidence * 1000) / 1000,
       candidates,
       ambiguousWith: tied.length ? tied.map(toCandidate) : undefined,
