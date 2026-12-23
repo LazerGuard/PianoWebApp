@@ -14,7 +14,7 @@
 .coach-dot--on { background: #16a34a; border-color: #16a34a; }
 .coach-progress__text { color: var(--coach-mute); font-size: .85rem; margin-left: .3rem; }
 .coach-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
-.coach-btn { font: inherit; padding: .35rem .8rem; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+.coach-btn { font: inherit; min-height: 44px; padding: .35rem .9rem; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
 .coach-btn:hover:not(:disabled) { background: #f9fafb; }
 .coach-btn:disabled { opacity: .6; cursor: default; }
 .coach-btn--primary { background: var(--coach-accent); border-color: var(--coach-accent); color: #fff; }

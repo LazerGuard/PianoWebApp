@@ -67,7 +67,7 @@ describe('MIDI sleep/wake reconnect', () => {
     expect(p.onmidimessage).toBeTruthy();
     expect(p.open).toHaveBeenCalledTimes(2);
     p.play();
-    expect(got).toHaveLength(2);
+    expect(got.filter((e) => e.type === 'noteon')).toHaveLength(2);
     expect(m.getSnapshot().connected).toBe(true);
     expect(m.getSnapshot().deviceHint).toBeUndefined();
   });
@@ -120,6 +120,37 @@ describe('MIDI sleep/wake reconnect', () => {
     p2.play();
     expect(got).toHaveLength(1);
     expect(m.getSnapshot().connected).toBe(true);
+  });
+
+  it('releases held notes on unplug and on deselect', async () => {
+    const acc = new FakeAccess();
+    const p = new FakeInput('a', 'Yamaha P-125');
+    acc.inputs.set('a', p);
+    const { m, got } = setup(acc);
+    await m.init();
+    const offs = () => got.flatMap((e) => (e.type === 'noteoff' ? [e.pitch] : []));
+    p.play(60);
+    p.play(64);
+    p.onmidimessage?.({ data: new Uint8Array([0x80, 64, 0]), timeStamp: 2 });
+    p.state = 'disconnected';
+    acc.fire();
+    expect(offs()).toEqual([64, 60]);
+    p.state = 'connected';
+    acc.fire();
+    p.play(67);
+    m.select(undefined);
+    expect(offs()).toEqual([64, 60, 67]);
+  });
+
+  it('resets the keyboard octave when the computer keyboard is switched off', () => {
+    const { m } = setup(new FakeAccess());
+    m.setKeyboardEnabled(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX' }));
+    expect(m.getSnapshot().keyboardOctave).toBe(1);
+    m.setKeyboardEnabled(false);
+    m.setKeyboardEnabled(true);
+    expect(m.getSnapshot().keyboardOctave).toBe(0);
+    m.setKeyboardEnabled(false);
   });
 
   it('explains the Firefox restart when the remembered piano vanishes', async () => {

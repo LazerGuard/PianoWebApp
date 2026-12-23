@@ -1,49 +1,95 @@
-.pr-screen { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #111827; display: flex; flex-direction: column; gap: 12px; padding: 16px; max-width: 1400px; margin: 0 auto; }
-.pr-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.pr-screen { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #111827; display: flex; flex-direction: column; gap: 8px; padding: 10px; container-type: inline-size; }
+.pr-screen button { font: inherit; }
+.pr-screen :focus-visible { outline: 3px solid #1d2330; outline-offset: 2px; }
+.pr-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .pr-title { margin: 0; font-size: 1.4rem; }
-.pr-sub { color: #6b7280; font-size: 0.85rem; }
-.pr-midi { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.9rem; }
-.pr-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.pr-dot.on { background: #16a34a; box-shadow: 0 0 0 3px #bbf7d0; }
-.pr-dot.off { background: #9ca3af; }
-.pr-banner { margin: 0; padding: 8px 12px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 0.9rem; }
+.pr-sub { color: #5d6677; font-size: 0.85rem; }
+.pr-banner { margin: 0; padding: 6px 12px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 0.9rem; }
 .pr-banner.pr-warn { background: #fffbeb; border-color: #fcd34d; }
-.pr-hint { margin: 0; color: #6b7280; font-size: 0.8rem; }
-.pr-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 12px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; }
-.pr-controls fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.pr-hint { margin: 0; color: #5d6677; font-size: 0.85rem; }
+
+/* Piano setup: a row while no piano is connected, a closed panel over the music once one is */
+.pr-midi { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; font-size: 0.9rem; }
+.pr-setup { position: relative; flex: none; margin-left: auto; }
+.pr-setup summary { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.9rem; }
+.pr-setup summary::after { content: '▾'; margin-left: 6px; }
+.pr-setup-panel { position: absolute; z-index: 12; top: calc(100% + 4px); right: 0; width: min(340px, 80vw); flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 8px 30px rgba(20, 30, 60, 0.25); }
+
+/* Control strip */
+.pr-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 8px; background: #f0f2f7; border: 1px solid #dfe3ea; border-radius: 8px; }
+.pr-controls fieldset { display: contents; }
 .pr-group { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
-.pr-group input[type='number'] { width: 3.5em; }
-.pr-check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.9rem; }
-.pr-seg { display: inline-flex; border: 1px solid #d1d5db; border-radius: 6px; overflow: hidden; }
-.pr-seg button { border: 0; background: #fff; padding: 4px 10px; cursor: pointer; font: inherit; }
+.pr-group input[type='number'] { width: 3.4em; min-height: 40px; }
+.pr-label { display: none; }
+@container (min-width: 1120px) { .follow .pr-label { display: inline; } }
+@container (min-width: 1440px) { .pr-label { display: inline; } }
+.pr-check { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: 0.9rem; }
+.pr-check input { width: 18px; height: 18px; margin: 0; }
+.pr-tempo { display: flex; flex-direction: column; font-size: 0.9rem; line-height: 1.3; }
+.pr-tempo input { width: 140px; height: 20px; margin: 0; }
+.pr-seg { display: inline-flex; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+.pr-seg button { position: relative; min-height: 44px; border: 0; background: #fff; padding: 4px 13px; cursor: pointer; }
+.pr-seg button:first-child { border-radius: 5px 0 0 5px; }
+.pr-seg button:last-child { border-radius: 0 5px 5px 0; }
 .pr-seg button + button { border-left: 1px solid #d1d5db; }
 .pr-seg button.on { background: #1d4ed8; color: #fff; }
+.pr-seg button:focus-visible { z-index: 1; }
 .pr-seg button:disabled { cursor: default; opacity: 0.6; }
-.pr-screen button { font: inherit; }
-.pr-start { margin-left: auto; padding: 8px 22px; border-radius: 6px; border: 0; background: #16a34a; color: #fff; font-weight: 600; cursor: pointer; }
+.pr-start { margin-left: auto; min-height: 44px; min-width: 96px; padding: 8px 22px; border-radius: 6px; border: 0; background: #15803d; color: #fff; font-weight: 600; cursor: pointer; }
 .pr-start.stop { background: #dc2626; }
-.pr-stats { display: flex; flex-wrap: wrap; gap: 8px; }
-.pr-stat { min-width: 70px; padding: 6px 10px; border-radius: 6px; background: #f3f4f6; text-align: center; border-top: 3px solid #d1d5db; }
-.pr-stat.correct { border-top-color: #16a34a; }
-.pr-stat.early, .pr-stat.late { border-top-color: #f59e0b; }
+.pr-btn { min-height: 44px; padding: 6px 14px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+.pr-btn:disabled { opacity: 0.5; cursor: default; }
+.pr-follow-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.pr-follow-status { font-size: 0.85rem; color: #5d6677; }
+.pr-follow-status.on { color: #15803d; font-weight: 600; }
+.pr-follow-status.on::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #15803d; margin-right: 6px; vertical-align: middle; }
+
+/* Live row: position and score, then bar results and messages in a slot of fixed height */
+.pr-live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.pr-stats { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+.pr-stat { display: flex; flex-direction: column; justify-content: flex-end; min-width: 54px; padding: 3px 6px; border-radius: 6px; background: #f3f4f6; text-align: center; border-top: 3px solid #d1d5db; }
+.pr-stat.correct { border-top-color: #15803d; }
+.pr-stat.early, .pr-stat.late { border-top-color: #b45309; }
 .pr-stat.wrong, .pr-stat.missed, .pr-stat.extra { border-top-color: #dc2626; }
-.pr-stat-value { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pr-stat-label { font-size: 0.75rem; color: #6b7280; }
+.pr-stat-value { font-size: 1.05rem; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pr-stat-label { font-size: 0.75rem; line-height: 1.2; color: #5d6677; }
+.pr-stat.big { min-width: 68px; background: #e8eefc; border-top-color: #2f5bd3; }
+.pr-stat.big + .pr-stat.big { min-width: 106px; }
+.pr-stat.big .pr-stat-value { font-size: 36px; line-height: 1; font-weight: 700; }
+.pr-feedback { flex: 1 1 260px; min-width: 0; height: 56px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.pr-feedback .pr-hint, .pr-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-message { flex: none; margin: 0; height: 22px; font-size: 0.9rem; line-height: 22px; }
+/* One row, newest on the right: results that do not fit wrap to a hidden second row. */
+.pr-bars { flex: none; list-style: none; margin: 0; padding: 0; height: 28px; overflow: hidden; display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; gap: 6px; }
+.pr-bar { height: 28px; padding: 0 9px; border-radius: 999px; font-size: 0.85rem; line-height: 26px; white-space: nowrap; font-variant-numeric: tabular-nums; border: 1px solid; }
+.pr-bar.good { background: #dcfce7; border-color: #15803d; color: #14532d; }
+.pr-bar.ok { background: #fef3c7; border-color: #b45309; color: #78350f; }
+.pr-bar.bad { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+.pr-bar.provisional { border-style: dashed; }
+
+/* Wait / Play-along: what to play to start, clean repeats, and the count-in over the piano roll, so the music stays readable */
+.pr-run { display: flex; align-items: center; gap: 10px; min-height: 28px; font-size: 1.15rem; white-space: nowrap; overflow: hidden; }
+.pr-dots { display: inline-flex; gap: 6px; }
+.pr-dots span { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #15803d; background: #fff; }
+.pr-dots span.on { background: #15803d; }
+.pr-screen { position: relative; }
+.pr-count { position: absolute; z-index: 10; left: 50%; bottom: 84px; transform: translateX(-50%); display: grid; place-items: center; width: 140px; height: 140px; border-radius: 50%; background: rgba(29, 78, 216, 0.88); color: #fff; font-size: 96px; font-weight: 700; pointer-events: none; }
+
+/* Music */
 .pr-sheet { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 120px; max-height: 55vh; overflow: auto; position: relative; }
 .pr-sheet-host { width: 100%; }
-.pr-note { margin: 0; padding: 12px; color: #6b7280; }
+.pr-note { margin: 0; padding: 12px; color: #5d6677; }
 .pr-error { color: #b91c1c; }
-.pr-roll { width: 100%; border-radius: 8px; overflow: hidden; background: #111827; }
+.pr-roll { flex: none; width: 100%; height: 260px; border-radius: 8px; overflow: hidden; background: #111827; }
 .pr-roll canvas { display: block; }
-.pr-follow-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.pr-follow-status { font-size: 0.85rem; color: #6b7280; }
-.pr-follow-status.on { color: #15803d; font-weight: 600; }
-.pr-follow-status.on::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; margin-right: 6px; vertical-align: middle; }
-.pr-btn { padding: 6px 14px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
-.pr-btn:disabled { opacity: 0.5; cursor: default; }
-.pr-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.pr-bar { padding: 3px 9px; border-radius: 999px; font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid; }
-.pr-bar.good { background: #dcfce7; border-color: #86efac; color: #14532d; }
-.pr-bar.ok { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
-.pr-bar.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
-.pr-bar.provisional { opacity: 0.6; border-style: dashed; }
+
+/* The practise page fits the window (same condition as in app.css): the sheet, or the roll on its own, takes the spare height. */
+@media (min-width: 760px) and (min-height: 620px) {
+  .pr-screen { flex: 1; min-height: 0; }
+  .pr-screen > * { flex: none; }
+  /* the song picker above already shows the title */
+  .pr-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pr-sheet { flex: 1 1 0; min-height: 150px; max-height: none; }
+  .pr-roll { height: clamp(150px, 40dvh - 130px, 300px); }
+  .pr-view-roll .pr-roll { flex: 1 1 0; min-height: 150px; }
+}

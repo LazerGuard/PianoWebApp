@@ -113,7 +113,7 @@ export function SettingsPage() {
           <input type="checkbox" checked={settings.autoOpenDetected ?? true} onChange={(e) => update({ autoOpenDetected: e.target.checked })} />
           <span>
             Open the song automatically when it's recognised
-            <small>When the app is very sure which piece you are playing (from the Library or Tasks &amp; progress), it opens it at that bar.</small>
+            <small>When the app is very sure which piece you are playing it opens it at that bar. In Follow mode this also works on the Practise page, after a short pause.</small>
           </span>
         </label>
       </section>

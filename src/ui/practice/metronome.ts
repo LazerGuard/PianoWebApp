@@ -30,6 +30,7 @@ export class Metronome {
     const max = o.maxClicks ?? Infinity;
     this.next = 0;
     const pump = () => {
+      if (ctx.state !== 'running') return; // no sound until the page was clicked once; the count-in is also shown
       const horizon = performance.now() + 150;
       while (this.next < max) {
         const t = o.firstBeatMs + this.next * interval;

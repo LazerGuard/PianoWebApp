@@ -90,7 +90,10 @@
   padding: 16px; border: 1px solid var(--lib-border); border-radius: 12px; background: var(--lib-card);
   box-shadow: 0 1px 2px rgba(20, 30, 50, 0.05);
 }
-.lib-card-title { margin: 0; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-card-title {
+  margin: 0; font-size: 1.1rem; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
 .lib-card-composer { margin: 2px 0 0; color: var(--lib-muted); font-size: 0.9rem; }
 .lib-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .lib-badge { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: #eef0f5; color: var(--lib-muted); }

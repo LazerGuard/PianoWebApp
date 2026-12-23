@@ -45,7 +45,37 @@ export function createSessionRecorder(songId: string | undefined, settings: Sess
   };
 }
 
+const UNSAVED_KEY = 'piano-practice-unsaved:';
+
+/**
+ * Save a session. A page that is being closed or reloaded may not finish the database write, so a copy is
+ * first put in local storage (synchronously) and removed once the write is done; see recoverSessions.
+ */
 export async function saveSession(s: Session, d: PianoDb = defaultDb): Promise<Session> {
+  const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
+  try {
+    storage?.setItem(UNSAVED_KEY + s.id, JSON.stringify(s));
+  } catch {
+    // storage full or blocked: the normal save below still runs
+  }
   await d.sessions.put(s);
+  storage?.removeItem(UNSAVED_KEY + s.id);
   return s;
+}
+
+/** Sessions whose save was cut off by closing the page: writes them to the database and returns them, oldest first. */
+export async function recoverSessions(d: PianoDb = defaultDb): Promise<Session[]> {
+  if (typeof localStorage === 'undefined') return [];
+  const out: Session[] = [];
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith(UNSAVED_KEY))) {
+    try {
+      const s = JSON.parse(localStorage.getItem(key) ?? '') as Session;
+      await d.sessions.put(s);
+      out.push(s);
+    } catch (e) {
+      console.warn('Could not recover a practice session', e);
+    }
+    localStorage.removeItem(key);
+  }
+  return out.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }

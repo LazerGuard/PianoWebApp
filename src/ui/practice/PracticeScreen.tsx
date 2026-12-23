@@ -1,11 +1,13 @@
 // Practice screen: MIDI device, mode/hands/tempo/loop controls, notation + piano roll, live judgement, session saving.
 // Modes: Follow (default: no Start button, the app follows the player and scores each bar afterwards),
-// Wait and Play-along (started with Start).
+// Wait and Play-along. Those start when the player plays the opening chord and end after a silence, so
+// hands can stay on the piano; the Start / Stop button does the same by mouse.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { beatsToMs, msToBeats, playableNotes } from '../../core/music';
+import { isCleanPass, parseCleanRuns } from '../../coach/rules';
+import { beatsToMs, msToBeats, pitchName, playableNotes } from '../../core/music';
 import { loadSettings, saveSettings } from '../../core/settings';
-import type { HandsSetting, MatchRecord, MatchResultKind, PlayedNote, Session, SessionSettings, Song } from '../../core/types';
-import { accuracyOf, emptyCounts, type MatchCounts, type MatcherState } from '../../matcher/matcher';
+import type { HandsSetting, MatchRecord, MatchResultKind, PlayedNote, PracticeTask, Session, SessionSettings, Song } from '../../core/types';
+import { accuracyOf, countRecords, emptyCounts, type MatchCounts, type MatcherState } from '../../matcher/matcher';
 import { createMatcherClient, type MatcherClient } from '../../matcher/client';
 import { createSessionRecorder, saveSession, type SessionRecorder } from '../../matcher/session';
 import { runCalibration, type CalibrationResult } from '../../midi/calibration';
@@ -15,6 +17,9 @@ import { Metronome, getAudioContext } from './metronome';
 import { PianoRollView, type RollFrame } from './PianoRollView';
 import { SheetMusicView } from './SheetMusicView';
 import { useFollowSession } from './useFollowSession';
+import { takeCarriedNotes } from './carryOver';
+import { countInOf, createOpeningDetector, openingPitches, PLAYALONG_IDLE_MAX_MS, PLAYALONG_IDLE_MIN_MS, TEMPO_STEP, trimRun, WAIT_IDLE_MS } from './runHelpers';
+import { useWakeLock } from './useWakeLock';
 import type { BarPass } from '../../matcher/follow';
 import './practice.css';
 
@@ -25,6 +30,8 @@ export type PracticeScreenProps = {
   onNote?(n: PlayedNote): void;
   /** Start with the metronome switched on (e.g. for a task about rushing or dragging). */
   initialMetronome?: boolean;
+  /** The coach task being practised: clean repeats are counted, and the run ends by itself when it is done. */
+  task?: PracticeTask;
   /** Called when a run starts (true) or stops (false). */
   onRunningChange?(running: boolean): void;
   /** Called with the practice mode whenever it changes (and once on mount). */
@@ -46,11 +53,39 @@ type Running = {
   mode: SessionSettings['mode'];
   raf: number;
   finishTimer?: ReturnType<typeof setTimeout>;
+  tempoPct: number;
+  clickMs: number;
+  countInClicks: number;
+  lastNoteMs: number; // when the player last played (or the run began)
+  judgedPass: number; // latest complete pass whose result was shown
 };
+
+type StartOptions = {
+  /** The opening chord, already played: the first notes of a Wait run, the signal for the count-in of Play-along. */
+  opening?: PlayedNote[];
+  tempoPct?: number;
+  /** The count-in begins no earlier than this. */
+  notBefore?: number;
+};
+type StopOptions = {
+  /** The player had stopped playing. */
+  abandoned?: boolean;
+  /** Save at once, without waiting for the worker (the page is being closed). */
+  immediately?: boolean;
+  /** A faster run follows directly: no message. */
+  quiet?: boolean;
+};
+type PassResult = { pass: number; clean: boolean; accuracy: number };
+
+const CLEAN_ACCURACY = 0.95;
+/** Notes this long before the first beat of Play-along are not part of the run (they would only count as extras). */
+const EARLY_NOTES_MS = 600;
+/** After a finished task, notes do not start another run until the next task had time to load. */
+const TASK_DONE_REST_MS = 3000;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, onRunningChange, onModeChange }: PracticeScreenProps) {
+export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, task, onRunningChange, onModeChange }: PracticeScreenProps) {
   const lastBar = song.measures[song.measures.length - 1]?.index ?? 1;
   const [mode, setMode] = useState<PracticeMode>(initialSettings?.mode === 'playalong' ? 'playalong' : initialSettings?.mode === 'wait' ? 'wait' : 'follow');
   const [hands, setHands] = useState<HandsSetting>(initialSettings?.hands ?? 'both');
@@ -73,6 +108,11 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const [pass, setPass] = useState(0);
   const [measure, setMeasure] = useState(1);
   const [message, setMessage] = useState<string>();
+  const [speedUp, setSpeedUp] = useState(task?.rule === 'timing-spread');
+  const [passResult, setPassResult] = useState<PassResult>();
+  const [cleanRuns, setCleanRuns] = useState(() => parseCleanRuns(task?.target).done);
+  const runsNeeded = parseCleanRuns(task?.target).need;
+  const [countIn, setCountIn] = useState(0); // beats left before Play-along begins
   const [calib, setCalib] = useState<CalibrationResult | 'running'>();
   const followMode = mode === 'follow';
 
@@ -128,13 +168,38 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const statusRef = useRef<Record<string, MatchResultKind>>({});
   const passRef = useRef(0);
 
+  const openingRef = useRef<ReturnType<typeof createOpeningDetector>>(() => undefined);
+  const restUntil = useRef(0);
+  const calibratingRef = useRef(false);
+  const keepAwake = useWakeLock();
+
   const handleInput = useCallback((e: InputEvent) => {
-    const run = runRef.current;
+    if (calibratingRef.current) return; // taps along with the clicks are not practice
+    let run = runRef.current;
+    if (e.type === 'noteon') {
+      keepAwake();
+      if (run?.finishTimer) {
+        // the piece is over and the player plays on: this may already be the next run
+        void stopRef.current();
+        run = null;
+      }
+      if (!run && modeRef.current !== 'follow' && e.rawMs >= restUntil.current) {
+        const opening = openingRef.current(e.note);
+        if (opening) {
+          pressedRef.current.add(e.note.pitch);
+          onNoteRef.current?.(e.note);
+          startRef.current({ opening });
+          return;
+        }
+      }
+    }
     if (!run && modeRef.current === 'follow') followInputRef.current(e);
     if (e.type === 'noteon') {
       pressedRef.current.add(e.note.pitch);
       onNoteRef.current?.(e.note);
       if (run) {
+        run.lastNoteMs = performance.now();
+        if (run.mode === 'playalong' && e.note.onMs < run.t0 - EARLY_NOTES_MS) return;
         run.recorder.addNoteOn(e.note);
         run.client.note(e.note);
       }
@@ -144,18 +209,20 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     } else if (e.type === 'pedal') {
       run?.recorder.addPedal({ ms: e.ms, down: e.down });
     }
-  }, []);
+  }, [keepAwake]);
 
   const midi = useMidi(handleInput, { keyboard: keyboardOn });
 
   // Idle preview: keyboard shows the first expected chord.
   useEffect(() => {
     if (runRef.current) return;
+    openingRef.current = createOpeningDetector(openingPitches(song, hands, loop));
     const first = playableNotes(song, hands).filter((n) => !loop || (n.measure >= loop[0] && n.measure <= loop[1]));
     const beat = first[0]?.onsetBeats ?? 0;
     frameRef.current = { ...frameRef.current, beat, expected: first.filter((n) => Math.abs(n.onsetBeats - beat) < 0.05).map((n) => n.pitch) };
     setCursorBeat(beat);
-  }, [song, hands, loop]);
+    if (first[0]) setMeasure(first[0].measure);
+  }, [song, hands, loop, running]);
 
   const onUpdate = useCallback((records: MatchRecord[], state: MatcherState) => {
     const run = runRef.current;
@@ -184,10 +251,36 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     frameRef.current.expected = state.pendingPitches;
     frameRef.current.noteStatus = statusRef.current;
     if (run.mode === 'wait') frameRef.current.beat = state.beat;
+    if (state.lastComplete > run.judgedPass) {
+      const p = state.lastComplete;
+      run.judgedPass = p;
+      const s = run.recorder.session;
+      const accuracy = accuracyOf(countRecords(s.matches.filter((m) => m.pass === p)));
+      const { task: t, speedUp: faster } = goalRef.current;
+      const clean = t ? isCleanPass(t, s, p, song) : accuracy >= CLEAN_ACCURACY;
+      setPassResult({ pass: p + 1, clean, accuracy });
+      if (clean) {
+        const n = ++goalRef.current.cleanRuns;
+        setCleanRuns(n);
+        if (t && n >= goalRef.current.need) {
+          restUntil.current = performance.now() + TASK_DONE_REST_MS;
+          void stopRef.current();
+          return;
+        }
+        if (faster && run.loop && run.mode === 'playalong' && run.tempoPct < 100) {
+          const next = Math.min(100, run.tempoPct + TEMPO_STEP);
+          void stopRef.current({ quiet: true });
+          setTempoPct(next);
+          startRef.current({ tempoPct: next, notBefore: run.t0 + (p + 1) * run.passLenMs });
+          setMessage(`Clean! Now ${next}% tempo.`);
+          return;
+        }
+      }
+    }
     if (state.finished && !run.finishTimer) run.finishTimer = setTimeout(() => void stopRef.current(), 1200);
-  }, []);
+  }, [song]);
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async ({ abandoned = false, immediately = false, quiet = false }: StopOptions = {}) => {
     const run = runRef.current;
     if (!run) return;
     runRef.current = null;
@@ -195,13 +288,15 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     clearTimeout(run.finishTimer);
     metronomeRef.current.stop();
     setRunning(false);
-    run.client.tick(performance.now());
+    setCountIn(0);
     try {
-      const results = await run.client.getResults();
+      if (!run.recorder.session.played.length) return; // nothing was played: nothing to judge
+      const results = immediately ? undefined : await run.client.getResults();
       const session = run.recorder.finish();
-      session.matches = results.records;
+      session.matches = trimRun(results?.records ?? session.matches, results?.passes ?? [], abandoned);
       await saveSession(session);
-      setMessage(`Session saved: ${Math.round(results.accuracy * 100)}% accuracy over ${results.passes.length} pass${results.passes.length === 1 ? '' : 'es'}.`);
+      const repeats = results?.passes.filter((p) => p.complete).length ?? 0;
+      if (!quiet) setMessage(`Saved: ${Math.round(accuracyOf(countRecords(session.matches)) * 100)}% accuracy${run.loop && repeats ? `, ${repeats} full repeat${repeats === 1 ? '' : 's'}` : ''}.`);
       onSessionSaved?.(session);
     } catch (err) {
       setMessage(`Could not save the session: ${(err as Error)?.message ?? err}`);
@@ -214,23 +309,21 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     stopRef.current = stop;
   }, [stop]);
 
-  const start = useCallback(() => {
+  const start = useCallback(({ opening, tempoPct: pct = tempoPct, notBefore = 0 }: StartOptions = {}) => {
     if (runRef.current) return;
     const app = loadSettings();
     if (mode === 'follow') return;
-    const settings: SessionSettings = { mode, hands, tempoPct, ...(loop ? { loop } : {}) };
-    const bpm = (song.tempoBpm * tempoPct) / 100;
+    const settings: SessionSettings = { mode, hands, tempoPct: pct, ...(loop ? { loop } : {}) };
+    const bpm = (song.tempoBpm * pct) / 100;
     const firstBar = song.measures.find((m) => m.index === (loop?.[0] ?? 1)) ?? song.measures[0];
     const lastLoopBar = loop ? song.measures.find((m) => m.index === loop[1]) : undefined;
     const rangeStartBeat = firstBar?.startBeats ?? 0;
     const rangeEndBeat = lastLoopBar ? lastLoopBar.startBeats + lastLoopBar.lengthBeats : Infinity;
-    const barBeats = firstBar?.lengthBeats ?? 4;
-    const beatsPerBar = firstBar ? firstBar.timeSig[0] : 4;
-    const clickInterval = (60000 / bpm) * (barBeats / beatsPerBar);
+    const { beatsPerBar, clickMs, clicks } = countInOf(firstBar, bpm);
     getAudioContext(); // unlock audio inside the click handler
-    const now = performance.now();
-    const countIn = mode === 'playalong' ? beatsToMs(barBeats, bpm) : 0;
-    const t0 = now + countIn + 150;
+    const now = Math.max(performance.now(), notBefore);
+    const countInMs = mode === 'playalong' ? clicks * clickMs : 0;
+    const t0 = mode === 'wait' && opening ? opening[0].onMs : now + countInMs + 150;
     statusRef.current = {};
     passRef.current = 0;
     setNoteStatus({});
@@ -239,20 +332,29 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     setColourEpoch((x) => x + 1);
     setMessage(undefined);
     const recorder = createSessionRecorder(song.id, settings);
-    const client = createMatcherClient(song, settings, { timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + 40 }, (r, s) => onUpdate(r, s));
+    const client = createMatcherClient(song, settings, { timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + 40 }, (r, s) => {
+      if (runRef.current === run) onUpdate(r, s); // late updates of an ended run are not for the next one
+    });
     const run: Running = {
       client, recorder, t0, bpm, rangeStartBeat, mode,
       passLenMs: Number.isFinite(rangeEndBeat) ? beatsToMs(rangeEndBeat - rangeStartBeat, bpm) : Infinity,
-      loop: !!loop, raf: 0,
+      loop: !!loop, raf: 0, tempoPct: pct, clickMs, countInClicks: clicks, lastNoteMs: performance.now(), judgedPass: -1,
     };
     runRef.current = run;
+    setPassResult(undefined);
     client.start(t0);
+    if (mode === 'wait') {
+      for (const n of opening ?? []) {
+        recorder.addNoteOn(n);
+        client.note(n);
+      }
+    }
     if (mode === 'playalong' || metronomeOn) {
       metronomeRef.current.start({
-        firstBeatMs: t0 - countIn,
-        bpm: 60000 / clickInterval,
+        firstBeatMs: t0 - countInMs,
+        bpm: 60000 / clickMs,
         beatsPerBar,
-        maxClicks: metronomeOn ? Infinity : beatsPerBar,
+        maxClicks: metronomeOn ? Infinity : clicks,
       });
     }
     const loopFn = () => {
@@ -265,12 +367,61 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
         let rel = t - r.t0;
         if (r.loop && rel > 0) rel %= r.passLenMs;
         frameRef.current.beat = r.rangeStartBeat + msToBeats(rel, r.bpm);
+        setCountIn(t < r.t0 ? Math.min(r.countInClicks, Math.ceil((r.t0 - t) / r.clickMs)) : 0);
       }
       frameRef.current.pressed = pressedRef.current;
     };
     run.raf = requestAnimationFrame(loopFn);
     setRunning(true);
   }, [mode, hands, tempoPct, loop, song, metronomeOn, onUpdate]);
+  const startRef = useRef(start);
+  const goalRef = useRef({ task, speedUp, need: runsNeeded, cleanRuns });
+  useEffect(() => {
+    startRef.current = start;
+    goalRef.current = { ...goalRef.current, task, speedUp };
+  });
+
+  // The player has stopped: end the run, so the next one can begin with the opening chord.
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      const r = runRef.current;
+      if (!r) return;
+      const idle = performance.now() - Math.max(r.lastNoteMs, r.t0);
+      const limit = r.mode === 'wait' ? WAIT_IDLE_MS : clamp(r.loop ? r.passLenMs : Infinity, PLAYALONG_IDLE_MIN_MS, PLAYALONG_IDLE_MAX_MS);
+      if (idle >= limit) void stopRef.current({ abandoned: true });
+    }, 500);
+    return () => clearInterval(id);
+  }, [running]);
+
+  // Closing, reloading or leaving the tab must not lose what was played.
+  const endFollow = follow.end;
+  useEffect(() => {
+    const save = () => {
+      if (document.visibilityState !== 'hidden') return;
+      void endFollow();
+      void stopRef.current({ immediately: true, abandoned: true });
+    };
+    const leave = () => {
+      void endFollow();
+      void stopRef.current({ immediately: true, abandoned: true });
+    };
+    document.addEventListener('visibilitychange', save);
+    window.addEventListener('pagehide', leave);
+    return () => {
+      document.removeEventListener('visibilitychange', save);
+      window.removeEventListener('pagehide', leave);
+    };
+  }, [endFollow]);
+
+  // Notes that made the app open this song belong to its first session.
+  useEffect(() => {
+    if (!followMode) return;
+    const id = setTimeout(() => {
+      for (const note of takeCarriedNotes(song.id)) followInputRef.current({ type: 'noteon', note, rawMs: note.onMs, source: 'midi' });
+    });
+    return () => clearTimeout(id);
+  }, [song.id, followMode]);
 
   // Stop (and save) when unmounting or when the song changes.
   useEffect(() => () => void stopRef.current(), [song]);
@@ -304,6 +455,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
 
   const calibrate = async () => {
     setCalib('running');
+    calibratingRef.current = true;
     try {
       const r = await runCalibration({ subscribe: (fn) => midi.manager.subscribe(fn), audioContext: getAudioContext() });
       setCalib(r);
@@ -311,6 +463,8 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     } catch (err) {
       setMessage(`Calibration failed: ${(err as Error)?.message ?? err}`);
       setCalib(undefined);
+    } finally {
+      calibratingRef.current = false;
     }
   };
 
@@ -318,51 +472,55 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const judged = Object.values(counts).reduce((a, b) => a + b, 0);
   const midiMessage = midiStatusMessage(midi.status, midi.error, midi.inputs.length, midi.connected);
 
+  const opening = useMemo(() => openingPitches(song, hands, loop), [song, hands, loop]);
+
+  const setup = (
+    <>
+      <label>
+        Input{' '}
+        <select value={midi.selectedId ?? ''} onChange={(e) => midi.select(e.target.value || undefined)} disabled={midi.status !== 'ready'}>
+          <option value="">{midi.inputs.length ? 'Choose a MIDI device' : 'No MIDI device'}</option>
+          {midi.inputs.map((i) => (
+            <option key={i.id} value={i.id} disabled={!i.connected}>
+              {i.name}
+              {i.connected ? '' : ' (disconnected)'}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="pr-check">
+        <input type="checkbox" checked={keyboardOn} onChange={(e) => setKeyboardOn(e.target.checked)} /> Computer keyboard
+      </label>
+      {keyboardOn && (
+        <span className="pr-hint">
+          A W S E D F T G Y H U J K = C{4 + midi.keyboardOctave}…C{5 + midi.keyboardOctave}, Z / X = octave down / up
+        </span>
+      )}
+      <button type="button" className="pr-btn" onClick={calibrate} disabled={calib === 'running'} title="Play along with 8 clicks to measure input latency">
+        {calib === 'running' ? 'Tap along…' : `Latency ${midi.latencyMs} ms`}
+      </button>
+      {calib && calib !== 'running' && (
+        <span className="pr-hint">
+          {calib.ok ? `Calibrated: ${calib.offsetMs} ms (±${calib.spreadMs}).` : `Calibration unclear (${calib.samples.length} taps, spread ${calib.spreadMs} ms): try again.`}
+        </span>
+      )}
+    </>
+  );
+
   return (
-    <div className="pr-screen">
+    <div className={`pr-screen pr-view-${view}`}>
       <header className="pr-header">
-        <div>
-          <h2 className="pr-title">{song.title}</h2>
-          {song.composer && <span className="pr-sub">{song.composer}</span>}
-        </div>
-        <div className="pr-midi">
-          <label>
-            Input{' '}
-            <select value={midi.selectedId ?? ''} onChange={(e) => midi.select(e.target.value || undefined)} disabled={midi.status !== 'ready'}>
-              <option value="">{midi.inputs.length ? 'Choose a MIDI device' : 'No MIDI device'}</option>
-              {midi.inputs.map((i) => (
-                <option key={i.id} value={i.id} disabled={!i.connected}>
-                  {i.name}
-                  {i.connected ? '' : ' (disconnected)'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className={`pr-dot ${midi.connected ? 'on' : 'off'}`} title={midi.connected ? 'Connected' : 'Not connected'} />
-          <label className="pr-check">
-            <input type="checkbox" checked={keyboardOn} onChange={(e) => setKeyboardOn(e.target.checked)} /> Computer keyboard
-          </label>
-          <button type="button" onClick={calibrate} disabled={calib === 'running'} title="Play along with 8 clicks to measure input latency">
-            {calib === 'running' ? 'Tap along…' : `Latency ${midi.latencyMs} ms`}
-          </button>
-        </div>
+        <h2 className="pr-title">{song.title}</h2>
+        {song.composer && <span className="pr-sub">{song.composer}</span>}
       </header>
       {midiMessage && <p className={`pr-banner ${midi.status === 'ready' ? '' : 'pr-warn'}`}>{midiMessage}</p>}
-      {keyboardOn && (
-        <p className="pr-hint">
-          Keyboard: A W S E D F T G Y H U J K = C{4 + midi.keyboardOctave}…C{5 + midi.keyboardOctave}, Z / X = octave down / up.
-        </p>
-      )}
-      {calib && calib !== 'running' && (
-        <p className="pr-hint">
-          {calib.ok ? `Calibrated: ${calib.offsetMs} ms (±${calib.spreadMs}).` : `Calibration unclear (${calib.samples.length} taps, spread ${calib.spreadMs} ms): try again.`}
-        </p>
-      )}
+      {!midi.connected && <div className="pr-midi">{setup}</div>}
 
-      <section className="pr-controls">
+      <section className={`pr-controls ${followMode ? 'follow' : ''}`} aria-label="Practice controls">
         <div className="pr-group">
-          <span>Mode</span>
+          <span className="pr-label" aria-hidden>Mode</span>
           <Seg
+            label="Mode"
             value={mode}
             onChange={setMode}
             disabled={running}
@@ -371,80 +529,123 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
         </div>
         <fieldset disabled={running}>
           <div className="pr-group">
-            <span>Hands</span>
-            <Seg value={hands} onChange={setHands} options={[['L', 'Left'], ['both', 'Both'], ['R', 'Right']]} />
+            <span className="pr-label" aria-hidden>Hands</span>
+            <Seg label="Hands" value={hands} onChange={setHands} options={[['L', 'Left'], ['both', 'Both'], ['R', 'Right']]} />
           </div>
           {!followMode && (
             <>
-              <label className="pr-group">
-                <span>Tempo {tempoPct}%</span>
+              {(mode === 'playalong' || metronomeOn) && <label className="pr-tempo">
+                <span>
+                  Tempo {tempoPct}% <span className="pr-sub">{Math.round((song.tempoBpm * tempoPct) / 100)} bpm</span>
+                </span>
                 <input type="range" min={40} max={100} step={5} value={tempoPct} onChange={(e) => setTempoPct(Number(e.target.value))} />
-                <span className="pr-sub">{Math.round((song.tempoBpm * tempoPct) / 100)} bpm</span>
-              </label>
+              </label>}
               <div className="pr-group">
                 <label className="pr-check">
-                  <input type="checkbox" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} /> Loop bars
+                  <input type="checkbox" aria-label="Loop bars" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} /> Loop
                 </label>
-                <input type="number" min={1} max={lastBar} value={loopA} onChange={(e) => setLoopA(Number(e.target.value))} disabled={!loopOn} />
+                <input type="number" min={1} max={lastBar} value={loopA} aria-label="First bar of the loop" onChange={(e) => setLoopA(Number(e.target.value))} disabled={!loopOn} />
                 <span>to</span>
-                <input type="number" min={1} max={lastBar} value={loopB} onChange={(e) => setLoopB(Number(e.target.value))} disabled={!loopOn} />
+                <input type="number" min={1} max={lastBar} value={loopB} aria-label="Last bar of the loop" onChange={(e) => setLoopB(Number(e.target.value))} disabled={!loopOn} />
               </div>
               <label className="pr-check">
                 <input type="checkbox" checked={metronomeOn} onChange={(e) => setMetronomeOn(e.target.checked)} /> Metronome
               </label>
+              {mode === 'playalong' && loopOn && (
+                <label className="pr-check" title="After every clean repeat the tempo goes up 5%, with a new count-in">
+                  <input type="checkbox" checked={speedUp} onChange={(e) => setSpeedUp(e.target.checked)} /> Speed up
+                </label>
+              )}
             </>
           )}
         </fieldset>
         <div className="pr-group">
-          <span>View</span>
-          <Seg value={view} onChange={setView} options={[['sheet', 'Sheet'], ['roll', 'Roll'], ['both', 'Both']]} />
+          <span className="pr-label" aria-hidden>View</span>
+          <Seg label="View" value={view} onChange={setView} options={[['sheet', 'Sheet'], ['roll', 'Roll'], ['both', 'Both']]} />
         </div>
         {followMode ? (
           <div className="pr-follow-actions">
             <span className={`pr-follow-status ${follow.active ? 'on' : ''}`} data-testid="follow-status">
-              {follow.active ? 'Following you' : 'Just play – the app follows you'}
+              {follow.active ? `Following you${hands === 'both' && follow.scoredHands !== 'both' ? ` (${follow.scoredHands === 'L' ? 'left' : 'right'} hand)` : ''}` : 'Just play – the app follows you'}
             </span>
             <button type="button" className="pr-btn" onClick={follow.clearMarks} disabled={!follow.passes.length}>
               Clear marks
             </button>
           </div>
         ) : (
-          <button type="button" className={`pr-start ${running ? 'stop' : ''}`} onClick={() => (running ? void stop() : start())}>
+          <button type="button" className={`pr-start ${running ? 'stop' : ''}`} onClick={() => (running ? void stop() : start())}
+            title={running ? undefined : 'Or just play the first notes'}>
             {running ? 'Stop' : 'Start'}
           </button>
         )}
       </section>
 
-      {followMode ? (
-        <>
-          <section className="pr-stats" aria-live="polite">
-            <Stat label="Accuracy" value={follow.totals.accuracy === undefined ? '–' : `${Math.round(follow.totals.accuracy * 100)}%`} />
-            <Stat label="Bars" value={follow.passes.filter((p) => p.final).length} />
+      <div className="pr-live">
+        {followMode ? (
+          <section className="pr-stats" aria-label="Score">
+            <Stat label="Bar" value={follow.position?.measure ?? '–'} big />
+            <Stat label="Accuracy" value={follow.totals.accuracy === undefined ? '–' : `${Math.round(follow.totals.accuracy * 100)}%`} big />
+            <Stat label="Played" value={follow.passes.filter((p) => p.final).length} />
             <Stat label="Correct" value={follow.totals.hits - follow.totals.early - follow.totals.late} kind="correct" />
             <Stat label="Early" value={follow.totals.early} kind="early" />
             <Stat label="Late" value={follow.totals.late} kind="late" />
             <Stat label="Wrong" value={follow.totals.wrong} kind="wrong" />
             <Stat label="Missed" value={follow.totals.missed} kind="missed" />
             <Stat label="Extra" value={follow.totals.extra} kind="extra" />
-            <Stat label="Bar" value={follow.position?.measure ?? '–'} />
           </section>
-          <BarResults passes={follow.passes} />
-        </>
-      ) : (
-        <section className="pr-stats" aria-live="polite">
-          <Stat label="Accuracy" value={judged ? `${Math.round(accuracy * 100)}%` : '–'} />
-          <Stat label="Correct" value={counts.correct} kind="correct" />
-          <Stat label="Early" value={counts.early} kind="early" />
-          <Stat label="Late" value={counts.late} kind="late" />
-          <Stat label="Wrong" value={counts.wrong} kind="wrong" />
-          <Stat label="Missed" value={counts.missed} kind="missed" />
-          <Stat label="Extra" value={counts.extra} kind="extra" />
-          <Stat label="Bar" value={measure} />
-          {loop && <Stat label="Pass" value={pass + 1} />}
-        </section>
-      )}
-      {message && <p className="pr-banner">{message}</p>}
+        ) : (
+          <section className="pr-stats" aria-label="Score">
+            <Stat label="Bar" value={measure} big />
+            <Stat label="Accuracy" value={judged ? `${Math.round(accuracy * 100)}%` : '–'} big />
+            <Stat label="Correct" value={counts.correct} kind="correct" />
+            <Stat label="Early" value={counts.early} kind="early" />
+            <Stat label="Late" value={counts.late} kind="late" />
+            <Stat label="Wrong" value={counts.wrong} kind="wrong" />
+            <Stat label="Missed" value={counts.missed} kind="missed" />
+            <Stat label="Extra" value={counts.extra} kind="extra" />
+            {loop && <Stat label="Pass" value={pass + 1} />}
+          </section>
+        )}
+        {/* Fixed height: neither the bar results nor a message may move the music. */}
+        <div className="pr-feedback">
+          {followMode ? (
+            <BarResults passes={follow.passes} />
+          ) : (
+            <div className="pr-run" data-testid="run-status">
+              {task && (
+                <span className="pr-dots" role="img" aria-label={`${Math.min(cleanRuns, runsNeeded)} of ${runsNeeded} clean runs`}>
+                  {Array.from({ length: runsNeeded }, (_, i) => <span key={i} className={i < cleanRuns ? 'on' : ''} />)}
+                </span>
+              )}
+              {passResult && (
+                <span className={`pr-bar ${passResult.clean ? 'good' : 'ok'}`}>
+                  {loop ? `Repeat ${passResult.pass}` : 'Result'}: {passResult.clean ? 'clean' : `${Math.round(passResult.accuracy * 100)}%`}
+                </span>
+              )}
+              {!running && opening.length > 0 && (
+                <strong>
+                  Play {opening.map(pitchName).join(' + ')} to {mode === 'playalong' ? 'start the count-in' : 'start'}
+                </strong>
+              )}
+            </div>
+          )}
+          <p className="pr-message" role="status" title={message}>
+            {message}
+          </p>
+        </div>
+        {midi.connected && (
+          <details className="pr-setup">
+            <summary>Piano setup</summary>
+            <div className="pr-midi pr-setup-panel">{setup}</div>
+          </details>
+        )}
+      </div>
 
+      {countIn > 0 && (
+        <div className="pr-count" aria-hidden>
+          {countIn}
+        </div>
+      )}
       {(view === 'sheet' || view === 'both') && (
         <SheetMusicView
           song={song}
@@ -454,7 +655,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
         />
       )}
       {(view === 'roll' || view === 'both' || !song.musicXml) && (
-        <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} height={view === 'roll' ? 420 : 300} />
+        <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} />
       )}
     </div>
   );
@@ -479,30 +680,30 @@ function midiStatusMessage(status: string, error: string | undefined, nInputs: n
   }
 }
 
-function Seg<T extends string>({ value, onChange, options, disabled }: { value: T; onChange: (v: T) => void; options: [T, string][]; disabled?: boolean }) {
+function Seg<T extends string>({ label, value, onChange, options, disabled }: { label: string; value: T; onChange: (v: T) => void; options: [T, string][]; disabled?: boolean }) {
   return (
-    <div className="pr-seg" role="radiogroup">
-      {options.map(([v, label]) => (
+    <div className="pr-seg" role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} disabled={disabled} onClick={() => onChange(v)}>
-          {label}
+          {text}
         </button>
       ))}
     </div>
   );
 }
 
-function Stat({ label, value, kind }: { label: string; value: number | string; kind?: MatchResultKind }) {
+function Stat({ label, value, kind, big }: { label: string; value: number | string; kind?: MatchResultKind; big?: boolean }) {
   return (
-    <div className={`pr-stat ${kind ?? ''}`}>
+    <div className={`pr-stat ${kind ?? ''} ${big ? 'big' : ''}`}>
       <div className="pr-stat-value">{value}</div>
       <div className="pr-stat-label">{label}</div>
     </div>
   );
 }
 
-/** Follow mode: the latest bar results ("Bar 5: 7/8"), newest last. */
+/** Follow mode: the latest bar results ("Bar 5: 7/8") on one row, newest on the right (first in the list; older ones drop off the left). */
 function BarResults({ passes }: { passes: BarPass[] }) {
-  const shown = passes.slice(-12);
+  const shown = passes.slice(-12).reverse();
   if (!shown.length) {
     return <p className="pr-hint">Play from anywhere in the piece. Each bar is marked once you move on to the next one.</p>;
   }
@@ -514,7 +715,7 @@ function BarResults({ passes }: { passes: BarPass[] }) {
         const grade = clean && !timing ? 'good' : p.expected && p.hits / p.expected >= 0.75 ? 'ok' : 'bad';
         const extra = p.extras.length ? ` +${p.extras.length} extra` : '';
         return (
-          <li key={`${p.id}-${p.measure}-${i}`} className={`pr-bar ${grade} ${p.final ? '' : 'provisional'}`} title={p.final ? undefined : 'Not final yet'}>
+          <li key={`${p.id}-${p.measure}-${passes.length - i}`} className={`pr-bar ${grade} ${p.final ? '' : 'provisional'}`} title={p.final ? undefined : 'Not final yet'}>
             Bar {p.measure}: {p.hits}/{p.expected}
             {extra}
           </li>

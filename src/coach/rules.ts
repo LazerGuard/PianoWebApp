@@ -1,4 +1,5 @@
 // Rule-based practice tasks: turns rolled-up bar statistics into a short list of specific tasks.
+import { playableNotes } from '../core/music';
 import type { HandsSetting, PracticeTask, Session, Song } from '../core/types';
 import { analyzeSession, rollupHand, type BarStat, type HandKey, type HandStats, type SongStats } from './stats';
 
@@ -179,38 +180,62 @@ export function generateTasks(song: Song, stats: SongStats, existingTasks: Pract
  *  - its tempo is at least the task tempo;
  *  - every bar in the task range was judged, and the task hands' accuracy over the range is at least 95%;
  *  - rule extras: timing-spread needs timing data with spread <= 60 ms; rushing/dragging needs timing data with |mean| <= 40 ms; hesitation needs no long pause.
+ * Every complete pass of a looped session (MatchRecord.pass) is judged as a run of its own.
  * The run count lives in `target`, e.g. "3 clean runs (1/3)". After a clean run a timing-spread task goes up 5% in tempo (max 100).
  * After 3 clean runs the task is marked done (doneAt = end of that session).
  */
 export function updateTaskProgress(tasks: PracticeTask[], newSession: Session, song: Song): PracticeTask[] {
-  const bars = analyzeSession(song, newSession);
+  const runs = splitPasses(newSession).map((s) => ({ s, bars: analyzeSession(song, s) }));
   return tasks.map((t) => {
     if (t.status !== 'open' || t.songId !== song.id) return t;
     if (newSession.songId && newSession.songId !== song.id) return t;
     if (newSession.startedAt < t.createdAt) return t;
-    if (!isCleanRun(t, newSession, bars)) return t;
+    const clean = runs.filter(({ s, bars }) => isCompletePass(t, s, song) && isCleanRun(t, s, bars, song)).length;
+    if (!clean) return t;
     const { done, need } = parseCleanRuns(t.target);
-    const n = done + 1;
+    const n = done + clean;
     if (n >= need) return { ...t, status: 'done', target: cleanRunsTarget(need, need), doneAt: newSession.endedAt ?? newSession.startedAt };
     return {
       ...t,
       target: cleanRunsTarget(n, need),
-      tempoPct: t.rule === 'timing-spread' ? Math.min(100, t.tempoPct + 5) : t.tempoPct,
+      tempoPct: t.rule === 'timing-spread' ? Math.min(100, t.tempoPct + 5 * clean) : t.tempoPct,
     };
   });
 }
 
-function isCleanRun(t: PracticeTask, s: Session, bars: ReturnType<typeof analyzeSession>): boolean {
+/** One session per pass; sessions without pass numbers (follow mode, older data) stay whole. */
+function splitPasses(s: Session): Session[] {
+  const passes = [...new Set(s.matches.map((m) => m.pass))];
+  if (passes.length < 2) return [s];
+  return passes.map((p) => ({ ...s, matches: s.matches.filter((m) => m.pass === p) }));
+}
+
+/** Was every note of the task judged? An abandoned pass must not count, however well it went. */
+function isCompletePass(t: PracticeTask, s: Session, song: Song): boolean {
+  if (s.matches.every((m) => m.pass === undefined)) return true;
+  const judged = new Set(s.matches.map((m) => m.scoreNoteId));
+  return playableNotes(song, t.hands).every((n) => n.measure < t.measures[0] || n.measure > t.measures[1] || judged.has(n.id));
+}
+
+/** Does pass `pass` of a session that is still running count as a clean run for the task? Same rule as updateTaskProgress. */
+export function isCleanPass(t: PracticeTask, s: Session, pass: number, song: Song): boolean {
+  const one = { ...s, matches: s.matches.filter((m) => m.pass === pass) };
+  return isCompletePass(t, one, song) && isCleanRun(t, one, analyzeSession(song, one), song);
+}
+
+function isCleanRun(t: PracticeTask, s: Session, bars: ReturnType<typeof analyzeSession>, song: Song): boolean {
   const h = s.settings.hands;
   if (t.hands === 'both' ? h !== 'both' : h !== 'both' && h !== t.hands) return false;
   if (s.settings.tempoPct < t.tempoPct) return false;
   const key: HandKey = t.hands;
   const parts: HandStats[] = [];
   for (let m = t.measures[0]; m <= t.measures[1]; m++) {
+    if (!playableNotes(song, t.hands).some((n) => n.measure === m)) continue; // a bar of rests
     const b = bars.get(m)?.[key];
     if (!b || b.expected === 0) return false;
     parts.push(b);
   }
+  if (!parts.length) return false;
   const agg = rollupHand(parts.map((p) => ({ w: 1, s: p })));
   if ((agg.accuracy ?? 0) < ACCURACY_CLEAN) return false;
   switch (t.rule) {

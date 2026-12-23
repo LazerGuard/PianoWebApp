@@ -111,13 +111,47 @@ select, input[type='number'], input[type='text'], input[type='password'], input[
 
 /* Practise page */
 .app-practise { gap: 12px; }
-.app-practise-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.app-practise-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .app-practise-main { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .app-practise-side { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
-@media (min-width: 1360px) {
-  .app-practise-grid { grid-template-columns: minmax(0, 1fr) 340px; }
-  .app-practise-side { position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
+.app-tasks-btn { display: none; min-height: 44px; }
+
+/* Laptop and tablet sizes: the page fits the window and never scrolls while playing; the sheet takes the spare height.
+   Narrow or very short windows keep normal page scrolling, with the tasks below the music. Keep in step with practice.css. */
+@media (min-width: 760px) and (min-height: 620px) {
+  .app:has(.app-practise) { height: 100vh; height: 100dvh; min-height: 0; }
+  .app:has(.app-practise) .app-main { display: flex; flex-direction: column; min-height: 0; }
+  .app:has(.app-practise) .app-banners { padding: 8px 16px 0; }
+  .app:has(.app-practise) .app-welcome { padding: 6px 14px; font-size: 0.9rem; }
+  .app-practise { flex: 1; min-height: 0; padding: 8px 16px 12px; gap: 8px; max-width: 1800px; position: relative; }
+  .app-practise .app-pagebar { flex-wrap: nowrap; min-height: 44px; }
+  .app-practise .app-pagebar > * { flex: none; }
+  .app-practise .app-picker { flex: 0 1 auto; min-width: 0; }
+  .app-practise .app-picker select { min-width: 0; width: 100%; max-width: 420px; min-height: 44px; }
+  /* Notes that come and go sit in the page bar, so they cannot move the music. */
+  .app-practise .app-pagebar .app-note { flex: 0 1 auto; min-width: 0; max-height: 44px; flex-wrap: nowrap; padding: 4px 12px; font-size: 0.9rem; line-height: 1.2; overflow: hidden; }
+  .app-practise .app-pagebar .app-note > * { white-space: nowrap; }
+  .app-practise .app-pagebar .app-note > span { overflow: hidden; text-overflow: ellipsis; }
+  .app-practise > .app-note { padding: 4px 14px; font-size: 0.9rem; }
+  .app-practise-grid { flex: 1; min-height: 0; gap: 12px; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
+  .app-practise-main { display: flex; flex-direction: column; min-height: 0; }
+  .app-tasks-btn { display: inline-flex; }
+  .app-practise:has(.coach-task--open) .app-tasks-btn::after { content: 'to do'; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.8rem; font-weight: 600; }
+  .app-practise-side { display: none; overflow: auto; }
+  .app-practise-side.open { display: block; position: absolute; z-index: 15; top: 58px; right: 16px; width: 360px; max-height: calc(100% - 70px); box-shadow: 0 8px 30px rgba(20, 30, 60, 0.25); }
 }
+/* Tablets: the top bar already links to this song's progress. */
+@media (min-width: 760px) and (max-width: 1100px) and (min-height: 620px) {
+  .app-practise .app-pagebar .app-link { display: none; }
+  .app-practise .app-tasks-btn { margin-left: auto; }
+}
+@media (min-width: 1600px) and (min-height: 620px) {
+  .app-practise:has(.coach-task--open) .app-practise-grid { grid-template-columns: minmax(0, 1fr) 340px; }
+  .app-practise:has(.coach-task--open) .app-practise-side { display: block; position: static; width: auto; max-height: none; box-shadow: var(--shadow); }
+  .app-practise:has(.coach-task--open) .app-tasks-btn { display: none; }
+}
+/* The "Opened ..." toast floats over the page bar: it must not push the music when it goes away. */
+.app:has(.app-practise) > .app-welcome[role='status'] { position: fixed; z-index: 30; top: 62px; left: 50%; transform: translateX(-50%); max-width: 90vw; box-shadow: var(--shadow); }
 
 /* Progress page */
 .app-progress-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -150,12 +184,9 @@ select, input[type='number'], input[type='text'], input[type='password'], input[
 }
 .lib-header h1 { font-size: 1.6rem; }
 .coach-panel, .coach-progress-view { --coach-accent: var(--accent); --coach-acc: var(--accent); --coach-line: var(--line); --coach-ink: var(--ink); --coach-mute: var(--muted); font-family: var(--font); max-width: none; }
-.pr-screen { font-family: var(--font); color: var(--ink); padding: 18px; }
+.pr-screen { font-family: var(--font); color: var(--ink); }
 .pr-seg button.on { background: var(--accent); }
 .pr-controls { background: var(--surface-2); border-color: var(--line); border-radius: var(--radius-sm); }
-.pr-midi button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
-.pr-midi button:hover:not(:disabled) { border-color: var(--accent); }
-.pr-start { padding: 9px 26px; border-radius: var(--radius-sm); font-size: 1rem; }
 .pr-sheet { border-color: var(--line); }
 .pi-screen { padding: 20px var(--page-pad) 48px; max-width: 1400px; }
 .pi-btn-primary { background: var(--accent); border-color: var(--accent); }
