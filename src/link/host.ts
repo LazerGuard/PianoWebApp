@@ -2,6 +2,7 @@
 import type { DataConnection, Peer } from 'peerjs';
 import type { InputEvent } from '../midi/events';
 import type { MidiManager } from '../midi/midiInput';
+import { SyncSession, type SyncState } from '../sync/session';
 import { loadPeer, peerIdOf, peerOptions } from './peer';
 import { parseReceiverMessage, type HostMessage } from './protocol';
 
@@ -28,6 +29,7 @@ export function toMessage(e: InputEvent): HostMessage | undefined {
 export class LinkHost {
   private peer?: Peer;
   private devices = new Map<DataConnection, number>(); // connection -> last heard
+  private syncs = new Map<DataConnection, SyncSession>();
   private stopped = false;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retryMs = RETRY_MIN_MS;
@@ -37,11 +39,13 @@ export class LinkHost {
   private readonly code: string;
   private readonly midi: MidiManager;
   private readonly onState: (s: HostState) => void;
+  private readonly onSync: (s: SyncState) => void;
 
-  constructor(code: string, midi: MidiManager, onState: (s: HostState) => void) {
+  constructor(code: string, midi: MidiManager, onState: (s: HostState) => void, onSync: (s: SyncState) => void) {
     this.code = code;
     this.midi = midi;
     this.onState = onState;
+    this.onSync = onSync;
     let piano = this.pianoKey();
     this.cleanup.push(
       midi.subscribe((e) => {
@@ -70,8 +74,14 @@ export class LinkHost {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     for (const fn of this.cleanup) fn();
+    for (const s of this.syncs.values()) s.dispose();
+    this.syncs.clear();
     this.devices.clear();
     this.peer?.destroy();
+  }
+
+  sync() {
+    for (const s of this.syncs.values()) s.start();
   }
 
   private pianoKey = () => {
@@ -96,6 +106,8 @@ export class LinkHost {
 
   private drop(c: DataConnection) {
     if (!this.devices.delete(c)) return;
+    this.syncs.get(c)?.dispose();
+    this.syncs.delete(c);
     c.close();
     this.emit();
   }
@@ -151,10 +163,15 @@ export class LinkHost {
     c.on('open', () => {
       if (this.stopped) return c.close();
       this.devices.set(c, performance.now());
+      this.syncs.set(c, new SyncSession((m) => void c.send(m), this.onSync));
       void c.send(this.hello());
       this.emit();
     });
     c.on('data', (x) => {
+      if (this.syncs.get(c)?.receive(x)) {
+        this.devices.set(c, performance.now());
+        return;
+      }
       const m = parseReceiverMessage(x);
       if (!m || !this.devices.has(c)) return;
       this.devices.set(c, performance.now());

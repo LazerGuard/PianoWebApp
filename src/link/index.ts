@@ -2,6 +2,7 @@
 // Each device remembers its side, so after pairing once both sides find each other again by themselves.
 import { useSyncExternalStore } from 'react';
 import { getMidi } from '../midi/midiInput';
+import type { SyncState } from '../sync/session';
 import { LinkHost, type HostState } from './host';
 import { newCode, normaliseCode } from './protocol';
 import { LinkReceiver, type ReceiverState } from './receiver';
@@ -31,6 +32,8 @@ class LinkManager {
   private listeners = new Set<() => void>();
   private active?: LinkHost | LinkReceiver;
   private started = false;
+  private syncState: SyncState = { phase: 'idle' };
+  private aliases = new Map<string, string>();
 
   getState = () => this.state;
   onChange = (fn: () => void) => {
@@ -43,6 +46,19 @@ class LinkManager {
     this.state = s;
     for (const fn of [...this.listeners]) fn();
   }
+
+  getSync = () => this.syncState;
+  private setSync = (s: SyncState) => {
+    if (s.phase === 'done') for (const [from, to] of s.aliases) this.aliases.set(from, to);
+    this.syncState = s;
+    for (const fn of [...this.listeners]) fn();
+  };
+  /** Bring this device and the linked one up to date with each other. */
+  sync() {
+    this.active?.sync();
+  }
+  /** The song that took the place of a song which had been imported on both devices. */
+  aliasOf = (songId: string) => this.aliases.get(songId);
 
   /** On page load: pick up the link of last time. */
   resume() {
@@ -60,7 +76,7 @@ class LinkManager {
     save({ role: 'host', hostCode: code });
     this.started = true;
     this.set({ role: 'host', code, phase: 'starting', devices: 0 });
-    this.active = new LinkHost(code, getMidi(), (s) => this.set({ role: 'host', code, ...s }));
+    this.active = new LinkHost(code, getMidi(), (s) => this.set({ role: 'host', code, ...s }), this.setSync);
   }
 
   /** iPad side: listen to the piano of the computer with this code. */
@@ -72,13 +88,14 @@ class LinkManager {
     this.active?.stop();
     save({ role: 'receiver', joinCode: code });
     this.set({ role: 'receiver', code, phase: 'connecting' });
-    this.active = new LinkReceiver(code, getMidi(), (s) => this.set({ role: 'receiver', code, ...s }));
+    this.active = new LinkReceiver(code, getMidi(), (s) => this.set({ role: 'receiver', code, ...s }), this.setSync);
     return true;
   }
 
   stop() {
     this.active?.stop();
     this.active = undefined;
+    this.setSync({ phase: 'idle' });
     save({ role: undefined });
     this.set({ role: 'none' });
   }
@@ -90,4 +107,9 @@ export const getLink = () => (singleton ??= new LinkManager());
 export function useLink(): LinkState {
   const l = getLink();
   return useSyncExternalStore(l.onChange, l.getState, l.getState);
+}
+
+export function useSync(): SyncState {
+  const l = getLink();
+  return useSyncExternalStore(l.onChange, l.getSync, l.getSync);
 }

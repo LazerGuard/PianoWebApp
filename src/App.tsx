@@ -5,7 +5,7 @@ import type { PlayedNote, PracticeTask, Song } from './core/types';
 import { refreshTasksAfterSession } from './coach/store';
 import { saveSong } from './library/libraryStore';
 import { recoverSessions } from './matcher/session';
-import { getLink, useLink } from './link';
+import { getLink, useLink, useSync } from './link';
 import { useMidi } from './midi/useMidi';
 import { DetectBanner, useAutoDetect } from './ui/detect';
 import { nextSuppression, shouldAutoOpen, type UndoSuppression } from './ui/detect/autoOpen';
@@ -19,6 +19,7 @@ import { PractisePage } from './ui/app/PractisePage';
 import { ProgressPage } from './ui/app/ProgressPage';
 import { carryNotes } from './ui/practice/carryOver';
 import { navigate, parseHash, routeHref, useRoute } from './ui/app/router';
+import { SyncPanel } from './ui/sync/SyncPanel';
 import { getAudioContext } from './ui/practice';
 import { useWakeLock } from './ui/practice/useWakeLock';
 import { SettingsPage } from './ui/app/SettingsPage';
@@ -48,6 +49,7 @@ export default function App() {
 
   // The link between this computer and an iPad (or back): pick it up where it was.
   const link = useLink();
+  const sync = useSync();
   useEffect(() => getLink().resume(), []);
   // A computer that sends notes to an iPad gets no mouse or keyboard input: keep it from going to sleep while it is played.
   const sending = link.role === 'host' && link.devices > 0;
@@ -75,6 +77,11 @@ export default function App() {
     navigate({ ...route, songId: fallbackId } as typeof route, true);
   }, [wantsSong, routeSongId, songs, fallbackId, route]);
   const song = routeSongId ? songMap.get(routeSongId) : undefined;
+  // This song was on both devices under two ids, and a sync kept the other one.
+  const replacedBy = routeSongId && songs && !song ? getLink().aliasOf(routeSongId) : undefined;
+  useEffect(() => {
+    if (replacedBy && wantsSong && songMap.has(replacedBy)) navigate({ ...route, songId: replacedBy } as typeof route, true);
+  }, [replacedBy, wantsSong, songMap, route]);
 
   useEffect(() => {
     if (song && song.id !== lastSongId) {
@@ -178,7 +185,7 @@ export default function App() {
   if (!songs) {
     body = <p className="app-empty">Loading your library…</p>;
   } else if (route.page === 'library') {
-    body = <LibraryScreen onPractise={goPractise} onAddFromPhoto={() => navigate({ page: 'photo' })} />;
+    body = <LibraryScreen onPractise={goPractise} onAddFromPhoto={() => navigate({ page: 'photo' })} panel={<SyncPanel />} version={sync.phase === 'done' ? sync : undefined} />;
   } else if (route.page === 'photo') {
     body = (
       <PhotoImportScreen

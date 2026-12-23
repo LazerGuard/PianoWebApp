@@ -13,6 +13,17 @@ export function ensureCatalog(): Promise<unknown> {
   return seeding;
 }
 
+const sameSong = (a: Song, b: Song) =>
+  a.updatedAt === b.updatedAt && a.createdAt === b.createdAt && a.title === b.title && a.tempoBpm === b.tempoBpm && a.level === b.level &&
+  a.musicXml === b.musicXml && a.notes.length === b.notes.length;
+export function keepUnchanged(prev: Song[] | null, next: Song[]): Song[] {
+  const old = new Map((prev ?? []).map((s) => [s.id, s]));
+  return next.map((s) => {
+    const o = old.get(s.id);
+    return o && sameSong(o, s) ? o : s;
+  });
+}
+
 /** All songs, kept up to date with IndexedDB. `null` while loading. */
 export function useSongs(): Song[] | null {
   const [songs, setSongs] = useState<Song[] | null>(null);
@@ -22,7 +33,8 @@ export function useSongs(): Song[] | null {
     void ensureCatalog().then(() => {
       if (cancelled) return;
       sub = liveQuery(() => listSongs()).subscribe({
-        next: (s) => setSongs(s),
+        // unchanged songs stay the same objects: a new object would restart the practice screen in mid-piece
+        next: (s) => setSongs((prev) => keepUnchanged(prev, s)),
         error: (e) => {
           console.error('Could not read the library', e);
           setSongs([]);
