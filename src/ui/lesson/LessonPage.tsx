@@ -20,7 +20,7 @@ import { getAudioContext, Metronome } from '../practice/metronome';
 import { PianoRollView, type RollFrame } from '../practice/PianoRollView';
 import { SheetMusicView } from '../practice/SheetMusicView';
 import { useWakeLock } from '../practice/useWakeLock';
-import { nameIn, slipText } from '../practice/sheetMarks';
+import { slipText } from '../../core/spelling';
 import { KeyHint } from './KeyHint';
 import { playPiano } from './pianoSound';
 import { preloadVoice, speak } from './voice';
@@ -148,7 +148,8 @@ export function LessonPage({ song }: { song: Song }) {
 
   const bars = view?.step.bars;
   const hands = view?.step.hands;
-  const remind = useMemo(() => (bars && hands ? playableNotes(song, hands).filter((n) => inBars(n.measure, bars)).map((n) => n.id) : []), [song, bars, hands]);
+  const overlooked = view?.remind;
+  const remind = useMemo(() => (bars && hands && overlooked?.length ? playableNotes(song, hands).filter((n) => inBars(n.measure, bars) && overlooked.includes(n.pitch % 12)).map((n) => n.id) : []), [song, bars, hands, overlooked]);
 
   if (!view) {
     const parts = saved?.sections.filter((s) => s.learned).length ?? 0;
@@ -194,6 +195,11 @@ export function LessonPage({ song }: { song: Song }) {
   const say = step.say.map(phraseText).filter(Boolean).join(' ');
   const barsText = step.bars[0] === step.bars[1] ? `Bar ${step.bars[0]}` : `Bars ${step.bars[0]}–${step.bars[1]}`;
   const how = step.kind === 'notes' ? 'Your own pace' : `${Math.round((song.tempoBpm * step.tempoPct) / 100)} bpm`;
+  const firstBar = `bar ${step.bars[0]}`;
+  const goesBack = step.reps > 1 && view.round < step.reps - 1;
+  const askReady = phase === 'ready' && step.kind === 'tempo' && !view.taps;
+  const playing = phase === 'countin' || phase === 'playing' || phase === 'ready';
+  const words = askReady ? 'Press any piano key when you are ready. Then I count you in.' : playing && step.reps > 1 ? (goesBack ? `Play it twice. After bar ${step.bars[1]}, go straight back to ${firstBar}.` : `Second time. It ends after bar ${step.bars[1]}.`) : say;
   const status = view.taps ? `${view.taps}×` : phase === 'listening' ? 'Listen' : phase === 'countin' ? String(view.countIn) : phase === 'playing' ? 'Your turn' : phase === 'ready' ? 'Play the first note' : 'Coach';
   return (
     <div className="ls-page">
@@ -207,13 +213,18 @@ export function LessonPage({ song }: { song: Song }) {
         <button type="button" className="ls-voice" aria-pressed={voiceOn} onClick={toggleVoice}>{voiceOn ? 'Voice on' : 'Voice off'}</button>
       </header>
       <section className={`ls-coach ls-${phase}`} aria-live="polite">
-        <div className="ls-status" data-testid="lesson-status">{status}</div>
+        {askReady ? (
+          <button type="button" className="ls-status" data-testid="lesson-status" onClick={(e) => {
+            e.currentTarget.blur();
+            runner.current?.countMeIn();
+          }}>I’m ready</button>
+        ) : <div className={`ls-status ${view.backIn ? 'back' : ''}`} data-testid="lesson-status">{view.backIn ? <span>Back to {firstBar} in <b>{view.backIn}</b></span> : status}</div>}
         <div className="ls-say">
           <p className="ls-now" data-testid="lesson-step">
-            <strong>{HANDS[step.hands]}</strong> · {barsText} · {how}{step.reps > 1 ? ' · 2×' : ''}
+            <strong>{HANDS[step.hands]}</strong> · {barsText} · {how}{step.reps > 1 ? ' · twice' : ''}
           </p>
           {addOther && <p className="ls-other">Add the {step.hands === 'R' ? 'left' : 'right'} hand whenever you like. It is not scored.</p>}
-          {view.slip ? <p className="ls-words ls-slip" data-testid="lesson-slip">{slipText(song, view.slip.played, view.slip.wanted)}</p> : <p className="ls-words">{say}</p>}
+          {view.slip ? <p className="ls-words ls-slip" data-testid="lesson-slip">{slipText(song, view.slip.played, view.slip.wanted)}</p> : <p className="ls-words">{words}</p>}
         </div>
         {view.last && (
           <div className={`ls-last ${view.last.outcome.grade}`}>
@@ -240,9 +251,9 @@ export function LessonPage({ song }: { song: Song }) {
         ))}
       </div>
       {problem && <p className="ls-warn" role="alert">{problem}</p>}
-      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} remind={remind} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
+      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} remind={remind} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} highlightNote={goesBack && step.kind !== 'listen' ? { text: `↩ back to ${firstBar}`, strong: !!view.backIn } : undefined} />}
       {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
-      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck || view.slip ? view.expected : []} strong={view.stuck || !!view.slip} nameOf={(p) => nameIn(song, p)} pressed={down} wrong={view.wrongNotes.filter((w) => w.offMs === undefined).map((w) => w.pitch)} />}
+      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck || (view.slip && step.kind === 'notes') ? view.expected : view.slip ? [view.slip.wanted] : []} strong={view.stuck || !!view.slip} pressed={down} wrong={view.wrongNotes} />}
     </div>
   );
 }

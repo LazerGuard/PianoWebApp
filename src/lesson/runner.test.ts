@@ -56,7 +56,10 @@ function setup(opts: LessonOptions = {}, saved?: LessonSave, piece = song) {
       }
       return;
     }
-    while (view().phase !== 'playing' && view().step === s) wait(10);
+    while (view().phase !== 'playing' && view().step === s) {
+      if (view().phase === 'ready') press(100); // any key: ready for the count-in
+      wait(10);
+    }
     const { notes } = demoNotes(piece, s, now());
     const len = demoNotes(piece, s, 0).endMs;
     const all = Array.from({ length: s.reps }, (_, k) => notes.map((n) => n.pitch).map((p, i) => ({ p, at: notes[i].atMs + k * len }))).flat();
@@ -177,6 +180,9 @@ describe('LessonRunner', () => {
       t.wait(600 + SAY_MS);
     }
     t.wait(100);
+    expect(t.view().phase).toBe('ready');
+    expect(t.log.metronomes).toBe(0);
+    t.press(100); // any key
     expect(t.view().phase).toBe('countin');
     expect(t.log.metronomes).toBe(1);
     const before = t.sessions.length;
@@ -270,6 +276,38 @@ describe('one hand asked, two hands played', () => {
   });
 });
 
+describe('repeats', () => {
+  it('with the metronome, counts down to the way back and says so', () => {
+    const short = songFromText({ bpm: 100, right: 'C4:1 D4:1 E4:1 F4:1 | G4:2 E4:2' });
+    const t = setup({}, undefined, short);
+    t.runner.start();
+    for (let i = 0; i < 20 && !(t.view().step.kind === 'tempo' && t.view().step.reps === 2); i++) {
+      t.wait(SAY_MS + 50);
+      if (t.view().step.kind === 'listen') t.runner.skipListening();
+      else t.perform();
+      t.wait(500);
+    }
+    expect(t.view().step).toMatchObject({ kind: 'tempo', reps: 2 });
+    t.wait(SAY_MS + 50);
+    t.runner.countMeIn();
+    for (let i = 0; i < 1000 && t.view().phase !== 'playing'; i++) t.wait(10);
+    const again = () => t.said.filter((s) => s.some((p) => p.id === 'and-again')).length;
+    const before = again();
+    expect(t.view().backIn).toBeUndefined();
+    const seen: number[] = [];
+    for (let i = 0; i < 1000 && t.view().round === 0; i++) {
+      const n = t.view().backIn;
+      if (n && seen[seen.length - 1] !== n) seen.push(n);
+      const e = short.notes[0];
+      if (i % 50 === 0) t.press(e.pitch);
+      t.wait(10);
+    }
+    expect(seen).toEqual([4, 3, 2, 1]);
+    expect(t.view().backIn).toBeUndefined();
+    expect(again()).toBe(before + 1);
+  });
+});
+
 describe('after a mistake', () => {
   // the opening of a waltz in F: the same left-hand chord with a B flat three times in a row
   const waltz = {
@@ -305,11 +343,16 @@ describe('after a mistake', () => {
     const t = leftHand();
     t.chord(52, 59, 60);
     expect(t.view().slip).toEqual({ played: 59, wanted: 58 });
+    expect(t.view().remind).toEqual([10]);
     expect(t.view().wrongNotes).toMatchObject([{ pitch: 59, hand: 'L' }]);
     expect(t.view().beat).toBe(6);
     t.chord(58);
     expect(t.view().beat).toBe(8);
     expect(t.view().slip).toBeUndefined();
+    expect(t.view().remind).toEqual([10]);
+    t.chord(52, 58, 60);
+    t.chord(52, 58, 60);
+    expect(t.view().remind).toEqual([]);
   });
 
   it('a flat forgotten every time does not lock the exercise', () => {
@@ -417,7 +460,10 @@ describe('interruptions', () => {
       const s = t.view().step;
       if (s.kind !== 'tempo') t.perform();
       else {
-        while (t.view().phase !== 'playing') t.wait(10);
+        while (t.view().phase !== 'playing') {
+          if (t.view().phase === 'ready') t.runner.countMeIn();
+          t.wait(10);
+        }
         const base = performance.now() + 115;
         const { notes } = demoNotes(song, s, base);
         const len = demoNotes(song, s, 0).endMs;

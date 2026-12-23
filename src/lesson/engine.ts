@@ -113,7 +113,7 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     if (!same) out.push({ id: `${hand}-${e.kind}` });
     const whole = e.bars[0] === all[0] && e.bars[1] === all[1] && sections.length > 1; // announced as "the whole piece"
     if (!whole && (p?.bars[0] !== e.bars[0] || p.bars[1] !== e.bars[1])) out.push({ id: 'bars', bars: e.bars });
-    if (repsOf(e) > 1 && (!p || p.reps !== 2)) out.push({ id: 'twice' });
+    if (repsOf(e) > 1 && (!p || p.reps !== 2 || p.bars[0] !== e.bars[0] || p.bars[1] !== e.bars[1])) out.push({ id: 'twice' });
     return out;
   };
   const play = (say: Phrase[] = []) => {
@@ -255,6 +255,16 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     }
     return best && sum(best) / total >= share ? best : undefined;
   };
+  /** The bar before leads in: the way into a hard bar is often what makes it hard. From the first bar, on into the next. */
+  const withLeadIn = ([from, to]: [number, number], hands: HandsSetting): [number, number] => {
+    const has = (m: number) => m >= all[0] && m <= all[1] && handsIn(song, [m, m]).some((h) => hands === 'both' || h === hands);
+    return has(from - 1) ? [from - 1, to] : from === to && has(to + 1) ? [from, to + 1] : [from, to];
+  };
+  /** The part of `worst` where something went wrong, with its lead-in. */
+  const spotBars = (worst: BarScore[], hands: HandsSetting): [number, number] => {
+    const bad = worst.filter((b) => b.errors > 0);
+    return withLeadIn([bad[0].bar, bad[bad.length - 1].bar], hands);
+  };
   const startSpot = (bars: [number, number], e: Exercise, scores: BarScore[], say: Phrase[]): LessonStep => {
     const l = scores.reduce((a, b) => a + b.errorsL, 0);
     const r = scores.reduce((a, b) => a + b.errorsR, 0);
@@ -312,7 +322,7 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     if (to > from) {
       const worst = o ? worstBars(o.bars, a.bars, 0) : undefined;
       const size = Math.ceil((to - from + 1) / 2);
-      const start = clamp(worst?.[0]?.bar ?? from, from, to - size + 1);
+      const start = clamp(worst && size > 1 ? spotBars(worst, a.hands)[0] : (worst?.[0]?.bar ?? from), from, to - size + 1);
       const bars: [number, number] = [start, start + size - 1];
       if (handsIn(song, bars).some((h) => a.hands === 'both' || h === a.hands)) {
         spot = { ...mkRung('spot', a.section, { ...a, bars }), points: 0, total: (spot as Spot | undefined)?.total ?? 0, wanted: spot?.wanted ?? a.hands };
@@ -350,9 +360,7 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     for (const [m] of ranked) {
       if (queue.length >= SPOTS_PER_RUN) break;
       if (queue.some((q) => m >= q[0] - 1 && m <= q[1] + 1)) continue;
-      // the bar before leads in: the way into a hard bar is part of the problem
-      const from = m > all[0] && handsIn(song, [m - 1, m - 1]).length ? m - 1 : m;
-      queue.push([from, m]);
+      queue.push(withLeadIn([m, m], 'both'));
     }
     if (!queue.length) return play([{ id: 'whole-again' }]);
     return nextQueued([]);
@@ -397,7 +405,7 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
       return active().listened || allHeard(active().bars) ? play(say) : listen(say);
     }
     const worst = spot ? undefined : worstBars(o.bars, a.bars);
-    if (worst) return startSpot([worst[0].bar, worst[worst.length - 1].bar], a, worst, []);
+    if (worst) return startSpot(spotBars(worst, a.hands), a, worst, []);
     return play(ease(o));
   };
 

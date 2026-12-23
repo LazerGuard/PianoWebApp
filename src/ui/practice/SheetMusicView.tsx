@@ -20,9 +20,11 @@ export type SheetMusicViewProps = {
   remind?: readonly string[];
   /** Bars to mark (first and last bar number). */
   highlight?: readonly [number, number];
+  /** Note at the end of the marked bars, such as where it goes on from there. `strong`: now. */
+  highlightNote?: { text: string; strong: boolean };
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight, highlightNote }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -194,6 +196,9 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remin
       {status === 'loading' && <p className="pr-note">Loading notation…</p>}
       {status === 'error' && <p className="pr-note pr-error">Could not display the notation ({error}). The piano roll still works.</p>}
       {ranges.map((r) => <div key={`${r.left},${r.top}`} className="pr-range" style={r} aria-hidden />)}
+      {highlightNote && ranges.slice(-1).map((r) => (
+        <div key="note" className={`pr-range-note ${highlightNote.strong ? 'strong' : ''}`} style={{ left: r.left + r.width, top: r.top + r.height }}>{highlightNote.text}</div>
+      ))}
       <div ref={hostRef} className="pr-sheet-host" />
     </div>
   );

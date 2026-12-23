@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Song } from '../../core/types';
-import { slipText, spell } from './sheetMarks';
+import type { Song } from './types';
+import { songFromText } from './music';
+import { nameOfSlip, signOverlooked, slipText, spell } from './spelling';
 
 describe('spell', () => {
   it('names white keys', () => expect(spell(60, false)).toEqual({ step: 35, name: 'C' }));
@@ -26,4 +27,20 @@ describe('slipText', () => {
     expect(say('F major', 60, 61)).toBe('You played C. Here it is C♯.');
     expect(say('C major', 64, 65)).toBe('You played E. Here it is F.');
   });
+});
+
+describe('signOverlooked', () => {
+  const song = { key: 'F major' } as Song;
+  it('is the white key of the same letter', () => {
+    expect(signOverlooked(song, 59, 58)).toBe(true); // B for B flat
+    expect(signOverlooked(song, 57, 58)).toBe(false); // A for B flat: just the wrong key
+    expect(signOverlooked(song, 60, 61)).toBe(true); // C for a C sharp written in the music
+    expect(signOverlooked(song, 64, 65)).toBe(false);
+  });
+});
+
+it('names a wrong key like the sheet does', () => {
+  const song = { ...songFromText({ right: 'F4:1 A4:1' }), key: 'F major' };
+  expect(nameOfSlip(song, { pitch: 66, beat: 0, hand: 'R' })).toBe('F♯');
+  expect(nameOfSlip(song, { pitch: 66, beat: 1, hand: 'R' })).toBe('G♭');
 });

@@ -1,7 +1,7 @@
 // Marks drawn on the notation: crosses, "early"/"late", and the wrong keys that were played.
 import type { GraphicalNote, VexFlowGraphicalNote } from 'opensheetmusicdisplay';
 import type { Hand, MatchResultKind, ScoreNote, Song } from '../../core/types';
-import { keyFifths } from '../../core/musicxml';
+import { spell, stepOf } from '../../core/spelling';
 import { STATUS_COLOURS } from './rollLayout';
 
 /** A wrong key: which, where in the music, and when it was let go (performance.now(); not set while it is down). */
@@ -13,8 +13,6 @@ export const FADE_MS = 1000;
 const NO_ACCIDENTAL = 2; // AccidentalEnum.NONE; the library itself is only loaded when needed
 const NS = 'http://www.w3.org/2000/svg';
 const SPACE = 10; // between two staff lines, in the units of the drawing
-const LETTERS = [0, 2, 4, 5, 7, 9, 11];
-const NAMES = 'CDEFGAB';
 /** A key this many steps above or below the staff is drawn at the edge; its name tells the rest. */
 const MAX_OFF_STAFF = 9;
 
@@ -62,18 +60,6 @@ export function markNote(g: GraphicalNote, kind: MatchResultKind | undefined) {
   }
 }
 
-/** Steps of the scale from the lowest C, for a pitch without accidental. */
-const stepOf = (natural: number) => Math.floor(natural / 12) * 7 + LETTERS.indexOf(((natural % 12) + 12) % 12);
-
-/** How to write a key: its step of the scale and its name. Black keys: flat in flat keys, or when next to the note that was meant. */
-export function spell(pitch: number, flats: boolean, near?: number): { step: number; name: string } {
-  const pc = pitch % 12;
-  if (LETTERS.includes(pc)) return { step: stepOf(pitch), name: NAMES[LETTERS.indexOf(pc)] };
-  const [below, above] = [stepOf(pitch - 1), stepOf(pitch + 1)];
-  const flat = near === above ? true : near === below ? false : flats;
-  const step = flat ? above : below;
-  return { step, name: `${NAMES[step % 7]}${flat ? '♭' : '♯'}` };
-}
 const isFlatKey = (song: Song) => /^[A-G]b|^F( |$)|^(D|G|C) minor/.test(song.key ?? '');
 
 /**
@@ -95,25 +81,6 @@ export function drawReminders(host: Element, byNote: ReadonlyMap<string, Graphic
       // note not drawn: ignore
     }
   }
-}
-
-/** The name of a key as this song writes it, without the octave. */
-export const nameIn = (song: Song, pitch: number) => spell(pitch, keyFifths(song.key).fifths < 0).name;
-
-/** What to say to somebody who played the key next to the right one. */
-export function slipText(song: Song, played: number, wanted: number): string {
-  const { fifths } = keyFifths(song.key);
-  const flat = fifths < 0;
-  const letters = flat ? 'BEADGCF'.slice(0, -fifths) : 'FCGDAEB'.slice(0, fifths);
-  const inKey = (pitch: number) => {
-    const s = spell(pitch, flat);
-    return s.name.length > 1 && letters.includes(s.name[0]);
-  };
-  // a black key that is not in the key signature most likely has the letter of the white key played for it
-  const name = (pitch: number, other: number) => spell(pitch, flat, inKey(pitch) ? undefined : spell(other, flat).step).name;
-  const [was, is] = [name(played, wanted), name(wanted, played)];
-  const missed = inKey(wanted) && was === is[0];
-  return `You played ${was}. Here it is ${is}${missed ? `: the ${is[1]} at the start of the line counts for every ${was}` : ''}.`;
 }
 
 /** Draws the keys that were played by mistake as red notes with their name, beside the note they were played for. */

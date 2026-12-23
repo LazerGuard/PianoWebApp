@@ -25,7 +25,7 @@ export type Phrase = { id: PhraseId; bars?: [number, number]; };
 export type PhraseId =
   | 'welcome' | 'welcome-back' | 'keys'
   | 'right-notes' | 'left-notes' | 'both-notes' | 'right-tempo' | 'left-tempo' | 'both-tempo'
-  | 'bars' | 'twice'
+  | 'bars' | 'twice' | 'and-again' | 'press-key' | 'waiting-count'
   | 'good' | 'great' | 'faster' | 'again' | 'almost' | 'slower' | 'own-pace'
   | 'shaky' | 'shaky-right' | 'shaky-left' | 'smaller' | 'one-hand' | 'listen' | 'your-turn'
   | 'back-together' | 'back-to-section' | 'later'
