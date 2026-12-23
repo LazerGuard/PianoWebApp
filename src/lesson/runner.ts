@@ -134,6 +134,7 @@ export class LessonRunner {
   private wrongId = 0;
   private reminded = false;
   private taps = 0;
+  private tapsIgnoredUntil = 0;
   private worked = 0;
   private breakSaid = false;
   private stopped = false;
@@ -170,6 +171,23 @@ export class LessonRunner {
     this.begin(this.engine.command(c));
   }
 
+  private get canSkipListening() {
+    return this.view.phase === 'listening' || (this.view.phase === 'speaking' && this.view.step.kind === 'listen' && !this.later);
+  }
+
+  /** Straight from the coach's example to the player's turn, without another word. `n`: the key that asked for it may be the first note. */
+  skipListening(n?: PlayedNote) {
+    if (this.stopped || !this.canSkipListening) return;
+    this.quiet();
+    this.begin(this.engine.next());
+    if (this.view.step.kind === 'tempo') {
+      this.quiet();
+      return this.beginTempo();
+    }
+    this.ready();
+    if (n && this.view.expected.includes(n.pitch)) this.input({ type: 'noteon', note: n, rawMs: n.onMs, source: 'midi' });
+  }
+
   input(e: InputEvent) {
     if (this.stopped) return;
     if (e.type === 'noteoff') {
@@ -184,15 +202,9 @@ export class LessonRunner {
       if (this.attempt) this.note(e.note);
       return;
     }
-    // Playing the opening while the coach plays: heard enough, go.
-    if (phase === 'listening' || (phase === 'speaking' && step.kind === 'listen' && !this.later)) {
-      const got = this.opening(e.note);
-      if (!got) return;
-      this.quiet();
-      this.begin(this.engine.next());
-      this.quiet();
-      if (this.view.step.kind === 'notes') this.beginNotes(got);
-      else this.beginTempo();
+    // Any key while the coach plays: heard enough. Before that, only the opening counts: other keys may be left over from the last exercise.
+    if (this.canSkipListening) {
+      if (phase === 'listening' || this.opening(e.note)) this.skipListening(e.note);
       return;
     }
     // The first notes start the exercise, also in the middle of the coach's sentence.
@@ -458,6 +470,16 @@ export class LessonRunner {
   // ---- the coach key
 
   private tap() {
+    const now = this.deps.now();
+    // During the example, one tap means "let me play". Taps that follow it at once are the same wish.
+    if (this.canSkipListening) {
+      this.tapsIgnoredUntil = now + TAP_WINDOW_MS;
+      return this.skipListening();
+    }
+    if (now < this.tapsIgnoredUntil) {
+      this.tapsIgnoredUntil = now + TAP_WINDOW_MS;
+      return;
+    }
     this.taps++;
     this.quiet();
     this.attempt = undefined;

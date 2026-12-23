@@ -26,7 +26,7 @@ export const LINES: Record<PhraseId, string> = {
   'shaky-left': "One spot, in the left hand.",
   smaller: "A smaller piece.",
   'one-hand': "One hand at a time.",
-  listen: 'Listen, or just start playing.',
+  listen: 'Listen, or press any key to play.',
   'your-turn': 'Now you.',
   'back-together': 'Good. Both hands together.',
   'back-to-section': "Back to the whole part.",

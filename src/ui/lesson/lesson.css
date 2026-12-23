@@ -53,10 +53,15 @@
 .ls-keys { flex: none; display: block; width: 100%; height: 58px; }
 @media (max-height: 560px) { .ls-keys { display: none; } .ls-coach { height: 84px; } .ls-status { height: 66px; } }
 
-.ls-commands { flex: none; display: flex; align-items: center; gap: 10px; color: var(--muted); }
-.ls-commands span { font-size: 0.9rem; }
-.ls-commands button { flex: 1; min-height: 46px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); }
-.ls-commands b { margin-right: 4px; color: var(--accent); }
+
+/* Right under the coach, where the eyes are, and never cut off by the browser's own bars */
+.ls-commands { flex: none; display: flex; gap: 10px; }
+.ls-commands button { flex: 1; min-height: 52px; padding: 6px 10px; border: 2px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); color: var(--accent); font-size: 1.05rem; font-weight: 700; }
+.ls-commands button:active { background: var(--accent-soft); }
+.ls-commands small { margin-left: 6px; color: var(--muted); font-size: 0.82rem; font-weight: 400; white-space: nowrap; }
+.ls-commands .ls-skip { background: var(--accent); color: var(--accent-ink); }
+.ls-commands .ls-skip small { color: inherit; }
+@media (max-width: 700px) { .ls-commands small { display: block; margin: 0; } }
 
 /* The bars being practised, behind the notes */
 .pr-range { position: absolute; border-radius: 6px; background: rgba(47, 91, 211, 0.1); pointer-events: none; }

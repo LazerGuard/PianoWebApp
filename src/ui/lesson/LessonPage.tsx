@@ -212,21 +212,27 @@ export function LessonPage({ song }: { song: Song }) {
           </div>
         )}
       </section>
-      {problem && <p className="ls-warn" role="alert">{problem}</p>}
-      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
-      {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
-      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} />}
-      <footer className="ls-commands" aria-label="Coach key">
-        <span>{!keyWorks ? 'Tap here:' : coachKey === LOWEST_KEY ? 'Lowest key:' : `${pitchName(coachKey)} key:`}</span>
-        {COMMANDS.map(({ c, taps, label }) => (
+      <div className="ls-commands" role="group" aria-label="Tell the coach">
+        {step.kind === 'listen' ? (
+          <button type="button" className="ls-skip" onClick={(e) => {
+            e.currentTarget.blur();
+            runner.current?.skipListening();
+          }}>
+            Skip listening, let me play <small>or press any key</small>
+          </button>
+        ) : COMMANDS.map(({ c, taps, label }) => (
           <button key={c} type="button" onClick={(e) => {
             e.currentTarget.blur();
             runner.current?.command(c);
           }}>
-            {keyWorks && <b>{taps}</b>} {label}
+            {label} {keyWorks && <small>{coachKey === LOWEST_KEY ? 'lowest key' : pitchName(coachKey)} {taps}</small>}
           </button>
         ))}
-      </footer>
+      </div>
+      {problem && <p className="ls-warn" role="alert">{problem}</p>}
+      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
+      {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
+      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} />}
     </div>
   );
 }

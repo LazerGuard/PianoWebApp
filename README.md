@@ -24,6 +24,7 @@ on your computer.
   something falls apart it plays the part for you. Tapping the lowest key (or another key you choose) once, twice or three times
   means *play it for me*, *easier* or *move on*. Progress is kept, so the next lesson starts with what you learned.
   In one-hand exercises the other hand may join in; it is not judged, and playing both well moves the lesson on to both hands.
+  Any key skips the coach's example, and the commands are also buttons on the screen.
   Wrong keys appear as red notes with their name, and notes out of time are marked *early* or *late*.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both

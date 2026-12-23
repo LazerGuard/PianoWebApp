@@ -279,6 +279,53 @@ describe('interruptions', () => {
     expect(t.view()).toMatchObject({ phase: 'playing', step: { kind: 'notes', hands: 'both' } });
   });
 
+  const toExample = () => {
+    const t = setup();
+    t.runner.start();
+    t.runner.command('show');
+    t.wait(SAY_MS + 200);
+    expect(t.view().phase).toBe('listening');
+    return t;
+  };
+
+  it('skips just the example with any key, and waits for the first note', () => {
+    const t = toExample();
+    const said = t.said.length;
+    t.press(90);
+    expect(t.view()).toMatchObject({ phase: 'ready', step: { kind: 'notes', bars: [1, 4], hands: 'both' } });
+    t.wait(3000);
+    expect(t.view().phase).toBe('ready');
+    expect(t.said.length).toBeLessThanOrEqual(said + 1);
+    t.perform();
+    expect(t.view().last?.outcome.grade).toBe('clean');
+  });
+
+  it.each([1, 3])('skips just the example with %i taps on the coach key', (taps) => {
+    const t = toExample();
+    for (let i = 0; i < taps; i++) {
+      t.press(21);
+      t.wait(200);
+    }
+    t.wait(TAP_WINDOW_MS + 100);
+    expect(t.view()).toMatchObject({ phase: 'ready', step: { kind: 'notes', bars: [1, 4], hands: 'both' } });
+    // later on, the coach key works as usual
+    t.press(21);
+    t.wait(TAP_WINDOW_MS + 50);
+    expect(t.view().step.kind).toBe('listen');
+  });
+
+  it('goes straight to the count-in when the exercise has a metronome', () => {
+    const t = setup();
+    t.runner.start();
+    t.runner.command('easier');
+    t.runner.command('skip');
+    expect(t.view().step.kind).toBe('tempo');
+    t.runner.command('show');
+    t.wait(SAY_MS + 200);
+    t.press(90);
+    expect(t.view()).toMatchObject({ phase: 'countin', step: { kind: 'tempo' } });
+  });
+
   it('allows for a player who is always a little late', () => {
     const t = setup();
     t.runner.start();
