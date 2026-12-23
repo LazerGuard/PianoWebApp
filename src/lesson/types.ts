@@ -20,17 +20,17 @@ export type LessonStep = {
 };
 
 /** One spoken sentence. `id` names a recorded line; numbers are recorded separately. */
-export type Phrase = { id: PhraseId; bars?: [number, number]; bpm?: number };
+export type Phrase = { id: PhraseId; bars?: [number, number]; };
 
 export type PhraseId =
   | 'welcome' | 'welcome-back' | 'keys'
   | 'right-notes' | 'left-notes' | 'both-notes' | 'right-tempo' | 'left-tempo' | 'both-tempo'
-  | 'bars' | 'bpm' | 'twice'
+  | 'bars' | 'twice'
   | 'good' | 'great' | 'faster' | 'again' | 'almost' | 'slower' | 'own-pace'
   | 'shaky' | 'shaky-right' | 'shaky-left' | 'smaller' | 'one-hand' | 'listen' | 'your-turn'
   | 'back-together' | 'back-to-section' | 'later'
   | 'next-part' | 'join' | 'review' | 'whole' | 'whole-again' | 'know-it' | 'finished'
-  | 'waiting' | 'break' | 'skip' | 'stopped';
+  | 'both-already' | 'waiting' | 'break' | 'skip' | 'stopped';
 
 export type Grade = 'clean' | 'ok' | 'shaky' | 'lost';
 
@@ -45,6 +45,8 @@ export type Outcome = {
   /** Notes steps: the player's own pace, in percent of the song's tempo. */
   pacePct?: number;
   bars: BarScore[];
+  /** One hand was asked for, but the player played (nearly) all of the other hand too. */
+  bothHands?: boolean;
   /** The player gave up in this bar; later bars are not in `bars`. */
   stoppedAt?: number;
 };

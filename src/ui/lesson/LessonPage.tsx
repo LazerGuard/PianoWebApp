@@ -7,9 +7,10 @@ import { pitchName } from '../../core/music';
 import { loadSettings, saveSettings } from '../../core/settings';
 import type { Song } from '../../core/types';
 import { LessonRunner, type LessonView } from '../../lesson/runner';
-import { splitSections } from '../../lesson/sections';
+import { handsIn, splitSections } from '../../lesson/sections';
 import { LINES, phraseClips, phraseText } from '../../lesson/speech';
 import type { LessonCommand, LessonSave } from '../../lesson/types';
+import type { MatchCounts } from '../../matcher/matcher';
 import { saveSession } from '../../matcher/session';
 import type { InputEvent } from '../../midi/events';
 import { getMidi, pianoLive } from '../../midi/midiInput';
@@ -27,12 +28,19 @@ import './lesson.css';
 /** The lowest key of a full-size piano. */
 const LOWEST_KEY = 21;
 const LINK_GRACE_MS = 200;
+/** Louder than in free practice: the click has to be heard over the piano from a tablet's speaker. */
+const CLICK_VOLUME = 0.7;
 const HANDS = { L: 'Left hand', R: 'Right hand', both: 'Both hands' };
 const COMMANDS: { c: LessonCommand; taps: string; label: string }[] = [
   { c: 'show', taps: '1×', label: 'Play it for me' },
   { c: 'easier', taps: '2×', label: 'Easier' },
   { c: 'skip', taps: '3×', label: 'Move on' },
 ];
+
+/** What went wrong in the last try: "2 wrong, 3 late". */
+const slips = (c: MatchCounts) =>
+  ([[c.wrong + c.extra, 'wrong'], [c.missed, 'missed'], [c.early, 'early'], [c.late, 'late']] as const)
+    .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(', ');
 
 export function LessonPage({ song }: { song: Song }) {
   const [view, setView] = useState<LessonView>();
@@ -87,7 +95,7 @@ export function LessonPage({ song }: { song: Song }) {
       say: (phrases, done) => speak(phrases, voiceRef.current, done),
       play: playPiano,
       metronome: (o) => {
-        metronome.start(o);
+        metronome.start({ ...o, volume: CLICK_VOLUME });
         return () => metronome.stop();
       },
       onAttempt: (session, save) => {
@@ -172,6 +180,7 @@ export function LessonPage({ song }: { song: Song }) {
 
   const { step, phase } = view;
   const keyWorks = !song.notes.some((n) => n.pitch === coachKey);
+  const addOther = step.kind !== 'listen' && step.hands !== 'both' && handsIn(song, step.bars).length === 2;
   const say = step.say.map(phraseText).filter(Boolean).join(' ');
   const bars = step.bars[0] === step.bars[1] ? `Bar ${step.bars[0]}` : `Bars ${step.bars[0]}–${step.bars[1]}`;
   const how = step.kind === 'notes' ? 'Your own pace' : `${Math.round((song.tempoBpm * step.tempoPct) / 100)} bpm`;
@@ -193,17 +202,18 @@ export function LessonPage({ song }: { song: Song }) {
           <p className="ls-now" data-testid="lesson-step">
             <strong>{HANDS[step.hands]}</strong> · {bars} · {how}{step.reps > 1 ? ' · 2×' : ''}
           </p>
+          {addOther && <p className="ls-other">Add the {step.hands === 'R' ? 'left' : 'right'} hand whenever you like. It is not marked wrong.</p>}
           <p className="ls-words">{say}</p>
         </div>
         {view.last && (
           <div className={`ls-last ${view.last.outcome.grade}`}>
             <strong>{Math.round(view.last.outcome.notes * 100)}%</strong>
-            <span>last try</span>
+            <span>{slips(view.last.counts) || 'last try'}</span>
           </div>
         )}
       </section>
       {problem && <p className="ls-warn" role="alert">{problem}</p>}
-      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
+      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
       {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
       {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} />}
       <footer className="ls-commands" aria-label="Coach key">

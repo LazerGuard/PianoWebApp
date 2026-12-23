@@ -1,0 +1,119 @@
+// Marks drawn on the notation: crosses, "early"/"late", and the wrong keys that were played.
+import type { GraphicalNote, VexFlowGraphicalNote } from 'opensheetmusicdisplay';
+import type { Hand, MatchResultKind, ScoreNote, Song } from '../../core/types';
+import { STATUS_COLOURS } from './rollLayout';
+
+/** A wrong key: which, where in the music, and whether it is still down. */
+export type PlayedMark = { id: number; pitch: number; beat: number; held: boolean };
+
+const NS = 'http://www.w3.org/2000/svg';
+const SPACE = 10; // between two staff lines, in the units of the drawing
+const LETTERS = [0, 2, 4, 5, 7, 9, 11];
+const NAMES = 'CDEFGAB';
+/** A key this many steps above or below the staff is drawn at the edge; its name tells the rest. */
+const MAX_OFF_STAFF = 9;
+
+function headOf(g: GraphicalNote): SVGGraphicsElement | undefined {
+  const v = g as VexFlowGraphicalNote;
+  const heads = v.getNoteheadSVGs?.() ?? [];
+  return (heads[v.vfnoteIndex ?? 0] ?? heads[0]) as unknown as SVGGraphicsElement | undefined;
+}
+const el = (name: string, attrs: Record<string, string | number>, text?: string) => {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  if (text) e.textContent = text;
+  return e;
+};
+const measureOf = (g: GraphicalNote) => g.parentVoiceEntry.parentStaffEntry.parentMeasure;
+/** The top line of the staff the note is on. */
+const staffTop = (g: GraphicalNote) => measureOf(g).PositionAndShape.AbsolutePosition.y * SPACE;
+
+/** Marks a judged note so that it does not rely on colour alone: a cross, or "early" / "late" under the staff. */
+export function markNote(g: GraphicalNote, kind: MatchResultKind | undefined) {
+  try {
+    const head = headOf(g);
+    const parent = head?.parentElement;
+    if (!head || !parent) return;
+    const id = `x${(g as VexFlowGraphicalNote).vfnoteIndex ?? 0}`;
+    parent.querySelector(`:scope > [data-mark="${id}"]`)?.remove();
+    const b = head.getBBox();
+    let mark: SVGElement | undefined;
+    if (kind === 'wrong' || kind === 'missed') {
+      const m = 3;
+      const [x1, y1, x2, y2] = [b.x - m, b.y - m, b.x + b.width + m, b.y + b.height + m];
+      mark = el('path', { d: `M${x1} ${y1}L${x2} ${y2}M${x1} ${y2}L${x2} ${y1}`, style: `stroke:${STATUS_COLOURS.wrong};stroke-width:2;fill:none` });
+    } else if (kind === 'early' || kind === 'late') {
+      const x = b.x + b.width / 2;
+      const y = Math.max(b.y + b.height, staffTop(g) + 4 * SPACE) + 14;
+      // one word is enough for the notes of a chord, and for neighbours too close together for two
+      const taken = [...(head.ownerSVGElement?.querySelectorAll('[data-timing]') ?? [])].some((t) => Math.abs(Number(t.getAttribute('x')) - x) < 26 && Math.abs(Number(t.getAttribute('y')) - y) < 11 && t.textContent === kind);
+      if (!taken) mark = el('text', { x, y, 'data-timing': '', 'text-anchor': 'middle', style: `fill:${STATUS_COLOURS[kind]};stroke:#fff;stroke-width:3;paint-order:stroke;font:600 11px system-ui,sans-serif` }, kind);
+    }
+    if (!mark) return;
+    mark.setAttribute('data-mark', id);
+    parent.appendChild(mark);
+  } catch {
+    // note not drawn: ignore
+  }
+}
+
+/** Steps of the scale from the lowest C, for a pitch without accidental. */
+const stepOf = (natural: number) => Math.floor(natural / 12) * 7 + LETTERS.indexOf(((natural % 12) + 12) % 12);
+
+/** How to write a key: its step of the scale and its name. Black keys: flat in flat keys, or when next to the note that was meant. */
+export function spell(pitch: number, flats: boolean, near?: number): { step: number; name: string } {
+  const pc = pitch % 12;
+  if (LETTERS.includes(pc)) return { step: stepOf(pitch), name: NAMES[LETTERS.indexOf(pc)] };
+  const [below, above] = [stepOf(pitch - 1), stepOf(pitch + 1)];
+  const flat = near === above ? true : near === below ? false : flats;
+  const step = flat ? above : below;
+  return { step, name: `${NAMES[step % 7]}${flat ? '♭' : '♯'}` };
+}
+const isFlatKey = (song: Song) => /^[A-G]b|^F( |$)|^(D|G|C) minor/.test(song.key ?? '');
+
+/** Draws the keys that were played by mistake as red notes with their name, beside the note they were played for. */
+export function drawPlayed(host: Element, song: Song, byNote: ReadonlyMap<string, GraphicalNote[]>, marks: readonly PlayedMark[]) {
+  host.querySelectorAll('[data-played]').forEach((e) => e.remove());
+  for (const m of marks) {
+    try {
+      const nearest = (hand?: Hand): { n: ScoreNote; g: GraphicalNote } | undefined => {
+        let best: ScoreNote | undefined;
+        for (const n of song.notes) if ((!hand || n.hand === hand) && byNote.has(n.id) && (!best || Math.abs(n.onsetBeats - m.beat) < Math.abs(best.onsetBeats - m.beat) - 1e-6)) best = n;
+        return best && { n: best, g: byNote.get(best.id)![0] };
+      };
+      const at = nearest();
+      const atHead = at && headOf(at.g);
+      const svg = atHead?.ownerSVGElement;
+      if (!at || !atHead || !svg) continue;
+      // on the staff where this key is closest to what is written, in the same line of music
+      const system = measureOf(at.g).ParentMusicSystem;
+      const refs = [nearest('R'), nearest('L'), at].filter((r) => !!r && measureOf(r.g).ParentMusicSystem === system) as { n: ScoreNote; g: GraphicalNote }[];
+      const ref = refs.reduce((a, r) => (Math.abs(r.n.pitch - m.pitch) < Math.abs(a.n.pitch - m.pitch) ? r : a));
+      const refHead = headOf(ref.g);
+      if (!refHead) continue;
+      const accidental = ref.g.sourceNote.Pitch?.AccidentalHalfTones ?? 0;
+      const written = stepOf(ref.n.pitch - accidental);
+      // beside a sharp, a flat on the same line would only confuse
+      const { step, name } = spell(m.pitch, isFlatKey(song), accidental > 0 ? undefined : written);
+      const rb = refHead.getBBox();
+      const top = staffTop(ref.g);
+      const bottom = top + 4 * SPACE;
+      const edge = (MAX_OFF_STAFF * SPACE) / 2;
+      const y = Math.min(bottom + edge, Math.max(top - edge, rb.y + rb.height / 2 - ((step - written) * SPACE) / 2));
+      const ab = atHead.getBBox();
+      const x = ab.x + ab.width * 1.5 + 4;
+      const colour = STATUS_COLOURS.wrong;
+      const out = el('g', { 'data-played': m.id, opacity: m.held ? 1 : 0.75 });
+      const ledger = (ly: number) => out.appendChild(el('path', { d: `M${x - 10} ${ly}H${x + 10}`, style: `stroke:${colour};stroke-width:1.2` }));
+      for (let ly = top - SPACE; ly >= y - 1; ly -= SPACE) ledger(ly);
+      for (let ly = bottom + SPACE; ly <= y + 1; ly += SPACE) ledger(ly);
+      out.appendChild(el('ellipse', { cx: x, cy: y, rx: 6.4, ry: 4.6, transform: `rotate(-20 ${x} ${y})`, style: `fill:${colour};stroke:none` }));
+      // the name on the side away from the written note, so both can be read
+      const above = m.pitch >= at.n.pitch;
+      out.appendChild(el('text', { x, y: above ? y - 9 : y + 17, 'text-anchor': 'middle', style: `fill:${colour};stroke:#fff;stroke-width:3;paint-order:stroke;font:700 12px system-ui,sans-serif` }, name));
+      svg.appendChild(out);
+    } catch {
+      // not drawn: the crossed-out note still shows the slip
+    }
+  }
+}

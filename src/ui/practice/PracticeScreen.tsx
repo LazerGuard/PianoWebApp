@@ -16,6 +16,7 @@ import { getMidi, pianoLive, type MidiSnapshot } from '../../midi/midiInput';
 import { useMidi } from '../../midi/useMidi';
 import { Metronome, getAudioContext } from './metronome';
 import { PianoRollView, type RollFrame } from './PianoRollView';
+import type { PlayedMark } from './sheetMarks';
 import { SheetMusicView } from './SheetMusicView';
 import { useFollowSession } from './useFollowSession';
 import { takeCarriedNotes } from './carryOver';
@@ -185,6 +186,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   useEffect(() => {
     onRunningRef.current?.(running);
   }, [running]);
+  const [wrongNotes, setWrongNotes] = useState<PlayedMark[]>([]);
   const statusRef = useRef<Record<string, MatchResultKind>>({});
   const passRef = useRef(0);
 
@@ -226,6 +228,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     } else if (e.type === 'noteoff') {
       pressedRef.current.delete(e.pitch);
       run?.recorder.addNoteOff(e.pitch, e.ms);
+      setWrongNotes((ws) => (ws.some((w) => w.held && w.pitch === e.pitch) ? ws.map((w) => (w.pitch === e.pitch ? { ...w, held: false } : w)) : ws));
     } else if (e.type === 'pedal') {
       run?.recorder.addPedal({ ms: e.ms, down: e.down });
     }
@@ -251,6 +254,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     if (state.pass !== passRef.current) {
       passRef.current = state.pass;
       statusRef.current = {};
+      setWrongNotes([]);
       setPass(state.pass);
       setColourEpoch((x) => x + 1);
     }
@@ -259,6 +263,14 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
       for (const r of records) if (r.scoreNoteId) next[r.scoreNoteId] = r.result;
       statusRef.current = next;
       setNoteStatus(next);
+      const played = run.recorder.session.played;
+      const slips = records.flatMap((r): PlayedMark[] => {
+        const key = r.result === 'wrong' || r.result === 'extra' ? played[r.playedIndex ?? -1] : undefined;
+        if (!key) return [];
+        const beat = song.notes.find((n) => n.id === r.scoreNoteId)?.onsetBeats ?? state.beat;
+        return [{ id: r.playedIndex!, pitch: key.pitch, beat, held: pressedRef.current.has(key.pitch) }];
+      });
+      if (slips.length) setWrongNotes((ws) => [...ws.filter((w) => !slips.some((s) => s.pitch === w.pitch && Math.abs(s.beat - w.beat) < 0.05)), ...slips]);
       setCounts((c) => {
         const n = { ...c };
         for (const r of records) n[r.result]++;
@@ -347,6 +359,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     statusRef.current = {};
     passRef.current = 0;
     setNoteStatus({});
+    setWrongNotes([]);
     setCounts(emptyCounts());
     setPass(0);
     setColourEpoch((x) => x + 1);
@@ -680,6 +693,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
           zoom={zoom}
           cursorBeat={sheetBeat}
           noteStatus={followMode ? follow.noteStatus : noteStatus}
+          wrongNotes={followMode ? undefined : wrongNotes}
           colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
         />
       )}

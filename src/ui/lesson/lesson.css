@@ -34,7 +34,8 @@
 .ls-say { flex: 1; min-width: 0; }
 .ls-now { margin: 0; font-size: 1.45rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ls-words { margin: 2px 0 0; font-size: 1.05rem; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.ls-last { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 76px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface); border-bottom: 5px solid var(--ok); }
+.ls-other { margin: 0; font-size: 0.95rem; line-height: 1.3; color: var(--muted); }
+.ls-last { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 76px; max-width: 150px; text-align: center; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface); border-bottom: 5px solid var(--ok); }
 .ls-last strong { font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .ls-last span { font-size: 0.8rem; color: var(--muted); }
 .ls-last.ok { border-color: #8cc63f; }
