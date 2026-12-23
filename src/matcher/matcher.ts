@@ -52,6 +52,11 @@ export type MatcherResults = {
   passes: PassSummary[];
   counts: MatchCounts;
   accuracy: number;
+  /**
+   * Practising one hand: notes of the other hand that were played along with it, of those there were in the finished passes.
+   * They are not judged.
+   */
+  otherHand: { played: number; expected: number };
   /** Latest judgement per score note id (current pass wins). */
   noteStatus: Record<string, MatchResultKind>;
 };
@@ -122,6 +127,10 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   const rangeEndBeat = mTo ? mTo.startBeats + mTo.lengthBeats : Math.max(rangeStartBeat, ...song.notes.map((n) => n.onsetBeats + n.durationBeats));
   const rangeNotes = playableNotes(song, settings.hands).filter((n) => n.measure >= fromBar && n.measure <= toBar);
   const chords = groupChords(rangeNotes);
+  // One hand is practised, but the player may add the other one: its notes, in their place, are not mistakes.
+  const lastOnset0 = rangeNotes[rangeNotes.length - 1]?.onsetBeats ?? -Infinity;
+  const otherNotes = settings.hands === 'both' ? [] : playableNotes(song, settings.hands === 'L' ? 'R' : 'L').filter((n) => n.measure >= fromBar && n.measure <= toBar);
+  const otherPlayed = new Set<string>();
   const passLenMs = Math.max(1, beatsToMs(rangeEndBeat - rangeStartBeat, bpm));
 
   const records: MatchRecord[] = [];
@@ -187,6 +196,19 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   };
   const passAt = (t: number) => (loop ? Math.max(0, Math.floor((t - t0) / passLenMs)) : 0);
 
+  /** Play-along: a note of the other hand that is due about now. */
+  const otherHandNow = (pitch: number, t: number): boolean => {
+    for (const n of otherNotes) {
+      if (n.pitch !== pitch) continue;
+      const due = t0 + beatsToMs(n.onsetBeats - rangeStartBeat, bpm);
+      const p = loop ? Math.max(0, Math.round((t - due) / passLenMs)) : 0;
+      if (Math.abs(t - due - p * passLenMs) > windows.acceptMs) continue;
+      otherPlayed.add(`${p}:${n.id}`);
+      return true;
+    }
+    return false;
+  };
+
   // ---- wait state
   let chordIdx = 0;
   let pending = new Map<number, ScoreNote[]>(); // pitch -> notes still needed
@@ -217,6 +239,16 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       return false;
     }
     return restart.offTrack;
+  };
+  /** Wait mode: a note of the other hand between the chord played last and the one waited for. */
+  const otherHandHere = (pitch: number): boolean => {
+    const to = chords[chordIdx]?.[0].onsetBeats ?? rangeEndBeat;
+    const from = chordIdx > 0 ? chords[chordIdx - 1][0].onsetBeats : -Infinity;
+    const EPS = 0.05;
+    const here = otherNotes.find((n) => n.pitch === pitch && n.onsetBeats >= from - EPS && n.onsetBeats <= to + EPS);
+    if (here) otherPlayed.add(`${waitPass}:${here.id}`);
+    // the end of the repeat before this one
+    return !!here || (chordIdx === 0 && waitPass > 0 && otherNotes.some((n) => n.pitch === pitch && n.onsetBeats >= lastOnset0 - EPS));
   };
   const loadChord = () => {
     pending = new Map();
@@ -297,6 +329,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       markCompletePasses();
       return;
     }
+    if (otherHandNow(p.pitch, t)) return;
     const w = bestAnyFresh >= 0 ? bestAnyFresh : bestAny;
     if (w >= 0) {
       const e = expected[w];
@@ -313,6 +346,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       emit({ playedIndex, result: 'extra' }, waitPass, out);
       return;
     }
+    if (!pending.has(p.pitch) && !restart?.left.has(p.pitch) && otherHandHere(p.pitch)) return;
     if (wantsRestart(p, playedIndex)) {
       // The unfinished pass stays incomplete; the notes that led here open a new one.
       const notes = restart!.notes;
@@ -404,7 +438,10 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
 
   const getResults = (): MatcherResults => {
     const counts = countRecords(records);
-    return { records: [...records], played: [...played], passes: passes.map((p) => ({ ...p, counts: { ...p.counts } })), counts, accuracy: accuracyOf(counts), noteStatus: { ...noteStatus } };
+    const judged = otherNotes.filter((n) => n.onsetBeats <= lastOnset0 + 0.05).map((n) => n.id);
+    const done = passes.filter((p) => p.complete).map((p) => p.pass);
+    const otherHand = { played: done.reduce((a, p) => a + judged.filter((id) => otherPlayed.has(`${p}:${id}`)).length, 0), expected: judged.length * done.length };
+    return { otherHand, records: [...records], played: [...played], passes: passes.map((p) => ({ ...p, counts: { ...p.counts } })), counts, accuracy: accuracyOf(counts), noteStatus: { ...noteStatus } };
   };
 
   return {

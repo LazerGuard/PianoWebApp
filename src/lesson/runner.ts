@@ -4,6 +4,7 @@ import { beatsToMs, msToBeats, playableNotes } from '../core/music';
 import type { MatchRecord, MatchResultKind, PlayedNote, Session, Song } from '../core/types';
 import { createMatcher, type Matcher } from '../matcher/matcher';
 import { createSessionRecorder, type SessionRecorder } from '../matcher/session';
+import { countRecords, type MatchCounts } from '../matcher/matcher';
 import type { InputEvent } from '../midi/events';
 import { countInOf, createOpeningDetector, openingPitches } from '../ui/practice/runHelpers';
 import { createLesson, type LessonEngine } from './engine';
@@ -13,6 +14,9 @@ import type { LessonCommand, LessonSave, LessonStep, Outcome, Phrase, SectionSta
 
 /** speaking: instructions. listening: the coach plays. ready: waiting for the first note. */
 export type LessonPhase = 'speaking' | 'listening' | 'ready' | 'countin' | 'playing' | 'ended';
+
+/** A wrong key, for showing what was played. `beat`: where in the music. */
+export type WrongNote = { id: number; pitch: number; beat: number; /** The key is still down. */ held: boolean };
 
 export type LessonView = {
   phase: LessonPhase;
@@ -24,12 +28,13 @@ export type LessonView = {
   beat: number;
   expected: readonly number[];
   noteStatus: Readonly<Record<string, MatchResultKind>>;
+  wrongNotes: readonly WrongNote[];
   /** Changes when the marks have to be wiped. */
   epoch: number;
   countIn: number;
   /** The player is stuck on this chord: show the keys. */
   stuck: boolean;
-  last?: { outcome: Outcome; step: LessonStep };
+  last?: { outcome: Outcome; step: LessonStep; counts: MatchCounts };
   taps: number;
 };
 
@@ -70,6 +75,10 @@ export const AWAY_MS = 25000;
 const EARLY_NOTES_MS = 600;
 const START_ANYWAY_KEYS = 3;
 const AFTER_ATTEMPT_MS = 450;
+/** Always a little early or late (sound delay, the way somebody plays): up to this much is allowed for. */
+const MAX_OFFSET_MS = 120;
+/** With this share of the other hand played too, one hand is no longer the exercise. */
+const BOTH_HANDS = 0.7;
 const BREAK_AFTER_MS = 20 * 60000;
 
 /** Notes with their full length: a tied note sounds through its continuations. */
@@ -117,8 +126,15 @@ export class LessonRunner {
   private readySince = 0;
   /** Keys pressed while waiting for the first note. */
   private early: PlayedNote[] = [];
+  /** The other hand's first keys, before the hand being practised has begun. */
+  private otherEarly: PlayedNote[] = [];
+  private otherOpening: ReadonlySet<number> = new Set();
+  /** How early (-) or late (+) the player usually is, from the exercises with the metronome so far. */
+  private offsetMs = 0;
+  private wrongId = 0;
   private reminded = false;
   private taps = 0;
+  private tapsIgnoredUntil = 0;
   private worked = 0;
   private breakSaid = false;
   private stopped = false;
@@ -131,7 +147,7 @@ export class LessonRunner {
     this.opts = opts;
     this.engine = createLesson(song, saved);
     this.coachKey = opts.coachKey !== undefined && song.notes.some((n) => n.pitch === opts.coachKey) ? undefined : opts.coachKey;
-    this.view = { phase: 'speaking', step: this.engine.step, sections: this.engine.sections, section: this.engine.section, finished: false, beat: 0, expected: [], noteStatus: {}, epoch: 0, countIn: 0, stuck: false, taps: 0 };
+    this.view = { phase: 'speaking', step: this.engine.step, sections: this.engine.sections, section: this.engine.section, finished: false, beat: 0, expected: [], noteStatus: {}, wrongNotes: [], epoch: 0, countIn: 0, stuck: false, taps: 0 };
   }
 
   start() {
@@ -155,9 +171,29 @@ export class LessonRunner {
     this.begin(this.engine.command(c));
   }
 
+  private get canSkipListening() {
+    return this.view.phase === 'listening' || (this.view.phase === 'speaking' && this.view.step.kind === 'listen' && !this.later);
+  }
+
+  /** Straight from the coach's example to the player's turn, without another word. `n`: the key that asked for it may be the first note. */
+  skipListening(n?: PlayedNote) {
+    if (this.stopped || !this.canSkipListening) return;
+    this.quiet();
+    this.begin(this.engine.next());
+    if (this.view.step.kind === 'tempo') {
+      this.quiet();
+      return this.beginTempo();
+    }
+    this.ready();
+    if (n && this.view.expected.includes(n.pitch)) this.input({ type: 'noteon', note: n, rawMs: n.onMs, source: 'midi' });
+  }
+
   input(e: InputEvent) {
     if (this.stopped) return;
-    if (e.type === 'noteoff') this.attempt?.recorder.addNoteOff(e.pitch, e.ms);
+    if (e.type === 'noteoff') {
+      this.attempt?.recorder.addNoteOff(e.pitch, e.ms);
+      if (this.view.wrongNotes.some((w) => w.held && w.pitch === e.pitch)) this.set({ wrongNotes: this.view.wrongNotes.map((w) => (w.pitch === e.pitch ? { ...w, held: false } : w)) });
+    }
     if (e.type === 'pedal') this.attempt?.recorder.addPedal({ ms: e.ms, down: e.down });
     if (e.type !== 'noteon') return;
     if (this.coachKey !== undefined && e.note.pitch === this.coachKey) return this.tap();
@@ -166,8 +202,17 @@ export class LessonRunner {
       if (this.attempt) this.note(e.note);
       return;
     }
+    // Any key while the coach plays: heard enough. Before that, only the opening counts: other keys may be left over from the last exercise.
+    if (this.canSkipListening) {
+      if (phase === 'listening' || this.opening(e.note)) this.skipListening(e.note);
+      return;
+    }
     // The first notes start the exercise, also in the middle of the coach's sentence.
     if (phase === 'ready' || (phase === 'speaking' && step.kind !== 'listen' && !this.later)) {
+      if (this.otherOpening.has(e.note.pitch)) {
+        this.otherEarly = [...this.otherEarly.filter((x) => e.note.onMs - x.onMs < 5000), e.note];
+        return;
+      }
       const got = this.opening(e.note) ?? (phase === 'ready' ? this.tryingToStart(e.note) : undefined);
       if (!got) return;
       this.quiet();
@@ -209,9 +254,12 @@ export class LessonRunner {
     const beat = first[0]?.onsetBeats ?? 0;
     const pitches = openingPitches(this.song, step.hands, step.bars);
     this.opening = createOpeningDetector(pitches);
+    this.otherEarly = [];
+    this.otherOpening = new Set(step.hands === 'both' ? [] : playableNotes(this.song, step.hands === 'L' ? 'R' : 'L')
+      .filter((n) => inBars(n.measure, step.bars) && n.onsetBeats <= beat + 0.05 && !pitches.includes(n.pitch)).map((n) => n.pitch));
     this.set({
       phase: 'speaking', step, sections: this.engine.sections, section: this.engine.section, finished: this.engine.finished,
-      beat, expected: pitches, noteStatus: {}, epoch: this.view.epoch + 1, countIn: 0, stuck: false,
+      beat, expected: pitches, noteStatus: {}, wrongNotes: [], epoch: this.view.epoch + 1, countIn: 0, stuck: false,
     });
     this.cancel.push(this.deps.say(say, () => {
       if (this.stopped || this.view.step !== step || this.view.phase !== 'speaking') return;
@@ -242,7 +290,7 @@ export class LessonRunner {
     const { step } = this.view;
     const settings = { mode: step.kind === 'notes' ? 'wait' : 'playalong', hands: step.hands, tempoPct: step.tempoPct, loop: step.bars } as const;
     const matcher = createMatcher(this.song, { ...settings, loop: [...step.bars] }, { timingWindowScale: this.opts.timingWindowScale, missGraceMs: this.opts.missGraceMs });
-    matcher.start(t0);
+    matcher.start(step.kind === 'tempo' ? t0 + this.offsetMs : t0);
     const now = this.deps.now();
     return (this.attempt = { matcher, recorder: createSessionRecorder(this.song.id, { ...settings, loop: [...step.bars] }), records: [], t0, notes: 0, lastNoteAt: now, movedAt: now, cursor: 0, wrongs: 0, missedInRow: 0 });
   }
@@ -250,7 +298,9 @@ export class LessonRunner {
   private beginNotes(opening: PlayedNote[]) {
     this.newAttempt(opening[0].onMs);
     this.set({ phase: 'playing' });
-    for (const n of opening) if (this.attempt) this.note(n);
+    const notes = [...this.otherEarly, ...opening].sort((a, b) => a.onMs - b.onMs);
+    this.otherEarly = [];
+    for (const n of notes) if (this.attempt) this.note(n);
   }
 
   private beginTempo() {
@@ -279,10 +329,10 @@ export class LessonRunner {
     a.recorder.addNoteOn(n);
     a.notes++;
     a.lastNoteAt = this.deps.now();
-    this.judged(a.matcher.onNote(n));
+    this.judged(a.matcher.onNote(n), n);
   }
 
-  private judged(records: MatchRecord[]) {
+  private judged(records: MatchRecord[], played?: PlayedNote) {
     const a = this.attempt!;
     const { step } = this.view;
     const st = a.matcher.state;
@@ -300,6 +350,14 @@ export class LessonRunner {
     } else for (const r of mine) {
       if (r.result === 'missed') a.missedInRow++;
       else if (r.result !== 'wrong' && r.result !== 'extra') a.missedInRow = 0;
+    }
+
+    const miss = played && mine.find((r) => r.playedIndex !== undefined && (r.result === 'wrong' || r.result === 'extra'));
+    if (miss) {
+      const beat = this.song.notes.find((n) => n.id === miss.scoreNoteId)?.onsetBeats ?? a.matcher.positionAt(played.onMs);
+      // the same slip again takes the place of the old mark
+      const others = this.view.wrongNotes.filter((w) => w.pitch !== played.pitch || Math.abs(w.beat - beat) > 0.05);
+      this.view = { ...this.view, wrongNotes: [...others, { id: ++this.wrongId, pitch: played.pitch, beat, held: true }] };
     }
 
     const again = mine.some((r) => (r.pass ?? 0) > 0) && !a.records.slice(0, -mine.length).some((r) => (r.pass ?? 0) > 0);
@@ -323,7 +381,7 @@ export class LessonRunner {
       for (const r of records) if (r.scoreNoteId) next[r.scoreNoteId] = r.result;
       status = next;
     }
-    this.set({ ...patch, noteStatus: status, epoch: this.view.epoch + (wipe ? 1 : 0) });
+    this.set({ ...patch, ...(wipe ? { wrongNotes: [] } : {}), noteStatus: status, epoch: this.view.epoch + (wipe ? 1 : 0) });
   }
 
   private finish(stopped: boolean) {
@@ -334,9 +392,13 @@ export class LessonRunner {
     this.quiet();
     this.worked += Math.max(0, this.deps.now() - a.t0);
     const outcome = gradeAttempt(this.song, step, { records: a.records, played: session.played, stopped, timingWindowScale: this.opts.timingWindowScale });
+    const other = a.matcher.results.otherHand;
+    if (!stopped && other.expected >= 2 && other.played >= BOTH_HANDS * other.expected) outcome.bothHands = true;
+    const offsets = a.records.flatMap((r) => (r.timingMs !== undefined && r.result !== 'wrong' ? [r.timingMs] : [])).sort((x, y) => x - y);
+    if (step.kind === 'tempo' && offsets.length >= 6) this.offsetMs = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, this.offsetMs + offsets[offsets.length >> 1]));
     const next = this.engine.next(outcome);
     this.deps.onAttempt?.(session, this.engine.save());
-    this.set({ phase: 'speaking', last: { outcome, step }, countIn: 0, stuck: false });
+    this.set({ phase: 'speaking', last: { outcome, step, counts: countRecords(a.records) }, countIn: 0, stuck: false });
     // let the last chord ring, and the marks be seen
     this.later = setTimeout(() => {
       this.later = undefined;
@@ -351,7 +413,7 @@ export class LessonRunner {
     const { step } = this.view;
     this.opening = createOpeningDetector(openingPitches(this.song, step.hands, step.bars));
     const first = playableNotes(this.song, step.hands).find((n) => inBars(n.measure, step.bars));
-    this.set({ noteStatus: {}, epoch: this.view.epoch + 1, beat: first?.onsetBeats ?? 0, expected: openingPitches(this.song, step.hands, step.bars) });
+    this.set({ noteStatus: {}, wrongNotes: [], epoch: this.view.epoch + 1, beat: first?.onsetBeats ?? 0, expected: openingPitches(this.song, step.hands, step.bars) });
     this.ready();
     this.remind();
   }
@@ -408,6 +470,16 @@ export class LessonRunner {
   // ---- the coach key
 
   private tap() {
+    const now = this.deps.now();
+    // During the example, one tap means "let me play". Taps that follow it at once are the same wish.
+    if (this.canSkipListening) {
+      this.tapsIgnoredUntil = now + TAP_WINDOW_MS;
+      return this.skipListening();
+    }
+    if (now < this.tapsIgnoredUntil) {
+      this.tapsIgnoredUntil = now + TAP_WINDOW_MS;
+      return;
+    }
     this.taps++;
     this.quiet();
     this.attempt = undefined;

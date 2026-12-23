@@ -1,9 +1,10 @@
 // Notation view: renders song.musicXml with OpenSheetMusicDisplay, moves the cursor and colours judged notes.
 import { useEffect, useRef, useState } from 'react';
-import type { GraphicalNote, OpenSheetMusicDisplay, VexFlowGraphicalNote } from 'opensheetmusicdisplay';
+import type { GraphicalNote, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import type { MatchResultKind, Song } from '../../core/types';
 import { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
 import { STATUS_COLOURS } from './rollLayout';
+import { drawPlayed, markNote, type PlayedMark } from './sheetMarks';
 
 export type SheetMusicViewProps = {
   song: Song;
@@ -12,19 +13,21 @@ export type SheetMusicViewProps = {
   noteStatus: Readonly<Record<string, MatchResultKind>>;
   /** Change to clear all colours (e.g. a new loop pass or a new session). */
   colourEpoch?: number;
+  /** Wrong keys to show as red notes. */
+  wrongNotes?: readonly PlayedMark[];
   zoom?: number;
   /** Bars to mark (first and last bar number). */
   highlight?: readonly [number, number];
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
   const mapRef = useRef<OsmdMap | null>(null);
   const stepRef = useRef(0);
   const systemRef = useRef(''); // the system the sheet was last scrolled to
-  const colouredRef = useRef(new Map<string, string>());
+  const colouredRef = useRef(new Map<string, MatchResultKind>());
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'none'>(song.musicXml ? 'loading' : 'none');
   const [error, setError] = useState<string>();
   const [renderGen, setRenderGen] = useState(0);
@@ -153,7 +156,7 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
     if (!map) return;
     for (const id of colouredRef.current.keys()) for (const g of map.byNote.get(id) ?? []) {
       paint(g, '#000000');
-      cross(g, false);
+      markNote(g, undefined);
     }
     colouredRef.current.clear();
   }, [colourEpoch, renderGen]);
@@ -163,17 +166,21 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
     const map = mapRef.current;
     if (!map) return;
     for (const [id, kind] of Object.entries(noteStatus)) {
-      const colour = STATUS_COLOURS[kind];
-      if (colouredRef.current.get(id) === colour) continue;
+      if (colouredRef.current.get(id) === kind) continue;
       const gs = map.byNote.get(id);
       if (!gs) continue;
       for (const g of gs) {
-        paint(g, colour);
-        cross(g, kind === 'wrong' || kind === 'missed');
+        paint(g, STATUS_COLOURS[kind]);
+        markNote(g, kind);
       }
-      colouredRef.current.set(id, colour);
+      colouredRef.current.set(id, kind);
     }
   }, [noteStatus, renderGen, colourEpoch]);
+
+  // The wrong keys that were played.
+  useEffect(() => {
+    if (hostRef.current && mapRef.current) drawPlayed(hostRef.current, song, mapRef.current.byNote, wrongNotes ?? []);
+  }, [song, wrongNotes, renderGen]);
 
   return (
     <div className="pr-sheet" ref={boxRef}>
@@ -226,31 +233,4 @@ function scrollToSystem(box: HTMLElement | null, cursorEl: HTMLElement | null | 
   const top = box.scrollTop + c.top - box.getBoundingClientRect().top - Math.max(0, box.clientHeight - c.height) / 3;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   box.scrollTo?.({ top: Math.max(0, top), behavior: smooth && !reduced ? 'smooth' : 'auto' });
-}
-
-/** Cross out a wrong or missed note, so it does not rely on colour alone. */
-function cross(g: GraphicalNote, on: boolean) {
-  try {
-    const v = g as VexFlowGraphicalNote;
-    const heads = v.getNoteheadSVGs?.() ?? [];
-    const head = (heads[v.vfnoteIndex ?? 0] ?? heads[0]) as unknown as SVGGraphicsElement | undefined;
-    const parent = head?.parentElement;
-    if (!head || !parent) return;
-    const id = `x${v.vfnoteIndex ?? 0}`;
-    const old = parent.querySelector(`:scope > [data-cross="${id}"]`);
-    if (!on || old) {
-      if (!on) old?.remove();
-      return;
-    }
-    const b = head.getBBox();
-    const m = 3;
-    const [x1, y1, x2, y2] = [b.x - m, b.y - m, b.x + b.width + m, b.y + b.height + m];
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', `M${x1} ${y1}L${x2} ${y2}M${x1} ${y2}L${x2} ${y1}`);
-    path.setAttribute('data-cross', id);
-    path.style.cssText = `stroke:${STATUS_COLOURS.wrong};stroke-width:2;fill:none`;
-    parent.appendChild(path);
-  } catch {
-    // note not drawn: ignore
-  }
 }

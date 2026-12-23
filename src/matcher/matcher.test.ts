@@ -199,3 +199,21 @@ describe('wait mode', () => {
     expect(m.state.finished).toBe(false);
   });
 });
+
+describe('one hand practised, the other one played along', () => {
+  const two = songFromText({ bpm: 60, right: 'C5:1 D5:1 E5:2', left: 'C3:1 G3:1 C3:2' });
+  const at = (pitch: number, onMs: number) => ({ pitch, velocity: 60, onMs });
+  it.each(['wait', 'playalong'] as const)('%s: leaves the notes of the other hand out', (mode) => {
+    const m = createMatcher(two, { mode, hands: 'R', tempoPct: 100, loop: [1, 1] });
+    m.start(0);
+    const out = [at(48, 10), at(72, 20), at(55, 990), at(74, 1000), at(76, 2000), at(48, 2010)].flatMap((n) => m.onNote(n));
+    m.tick(3500);
+    expect(out.map((r) => r.result)).toEqual(['correct', 'correct', 'correct']);
+    expect(m.results.otherHand).toEqual({ played: mode === 'wait' ? 2 : 3, expected: 3 });
+  });
+  it.each(['wait', 'playalong'] as const)('%s: a note of the other hand in the wrong place is wrong', (mode) => {
+    const m = createMatcher(two, { mode, hands: 'R', tempoPct: 100, loop: [1, 1] });
+    m.start(0);
+    expect(m.onNote(at(55, 0)).map((r) => r.result)).toEqual(['wrong']);
+  });
+});

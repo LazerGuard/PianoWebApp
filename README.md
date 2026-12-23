@@ -23,6 +23,9 @@ on your computer.
   metronome, both hands, back to the one or two bars that were shaky, and at the end the whole piece up to full tempo. When
   something falls apart it plays the part for you. Tapping the lowest key (or another key you choose) once, twice or three times
   means *play it for me*, *easier* or *move on*. Progress is kept, so the next lesson starts with what you learned.
+  In one-hand exercises the other hand may join in; it is not judged, and playing both well moves the lesson on to both hands.
+  Any key skips the coach's example, and the commands are also buttons on the screen.
+  Wrong keys appear as red notes with their name, and notes out of time are marked *early* or *late*.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) or falling notes (*Settings → Read from*; sheet music by default).

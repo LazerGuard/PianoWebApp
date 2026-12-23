@@ -104,15 +104,13 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
   const emit = (e: Exercise, purpose: StepPurpose, say: Phrase[], kind: StepKind = e.kind): LessonStep =>
     (step = { id: ++id, kind, purpose, bars: e.bars, hands: e.hands, tempoPct: e.tempoPct, reps: kind === 'listen' ? 1 : repsOf(e), say });
 
-  const bpmOf = (e: Exercise) => Math.round((song.tempoBpm * e.tempoPct) / 100);
   /** "Right hand, at your own pace. Bars 5 to 8.": only what is different from the exercise before, to keep the talking short. */
   const describe = (e: Exercise): Phrase[] => {
     const p: LessonStep | undefined = step;
     const hand = e.hands === 'both' ? 'both' : e.hands === 'R' ? 'right' : 'left';
     const out: Phrase[] = [];
     const same = p?.hands === e.hands && p.kind === e.kind;
-    if (same && e.kind === 'tempo' && p.tempoPct !== e.tempoPct) out.push({ id: 'bpm', bpm: bpmOf(e) });
-    if (!same) out.push({ id: `${hand}-${e.kind}`, ...(e.kind === 'tempo' ? { bpm: bpmOf(e) } : {}) });
+    if (!same) out.push({ id: `${hand}-${e.kind}` });
     const whole = e.bars[0] === all[0] && e.bars[1] === all[1] && sections.length > 1; // announced as "the whole piece"
     if (!whole && (p?.bars[0] !== e.bars[0] || p.bars[1] !== e.bars[1])) out.push({ id: 'bars', bars: e.bars });
     if (repsOf(e) > 1 && (!p || p.reps !== 2)) out.push({ id: 'twice' });
@@ -122,8 +120,15 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     const a = active();
     return emit(a, a.purpose, [...say, ...describe(a)]);
   };
+  /** The coach plays the bars by itself only once, unless the player asks: having to stop and listen gets in the way. */
+  const heard = new Set<number>();
+  const allHeard = ([from, to]: [number, number]) => {
+    for (let m = from; m <= to; m++) if (!heard.has(m)) return false;
+    return true;
+  };
   const listen = (say: Phrase[]) => {
     const a = active();
+    for (let m = a.bars[0]; m <= a.bars[1]; m++) heard.add(m);
     a.listened = true;
     return emit({ ...a, tempoPct: a.kind === 'tempo' ? a.tempoPct : tempo(Math.max(60, a.tempoPct)) }, a.purpose, [...say, { id: 'listen' }], 'listen');
   };
@@ -359,6 +364,12 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     const a = active();
     a.tries++;
     work++;
+    // Asked for one hand, played both: that counts for both.
+    if (o.bothHands && isAlone(a) && (o.grade === 'clean' || o.grade === 'ok')) {
+      readsBoth = true;
+      a.hands = 'both';
+      return spot ? spotDone([{ id: 'both-already' }]) : advance(o, [{ id: 'both-already' }]);
+    }
     if (a.purpose === 'whole') return afterWhole(o);
 
     if (spot) {
@@ -383,7 +394,7 @@ export function createLesson(song: Song, saved?: LessonSave): LessonEngine {
     a.oks = 0;
     if (o.grade === 'lost') {
       const say = ease(o);
-      return active().listened ? play(say) : listen(say);
+      return active().listened || allHeard(active().bars) ? play(say) : listen(say);
     }
     const worst = spot ? undefined : worstBars(o.bars, a.bars);
     if (worst) return startSpot([worst[0].bar, worst[worst.length - 1].bar], a, worst, []);

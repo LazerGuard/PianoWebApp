@@ -216,3 +216,141 @@ describe('LessonRunner', () => {
     expect(setup({ coachKey: 21 }).runner.coachKey).toBe(21);
   });
 });
+
+describe('one hand asked, two hands played', () => {
+  /** Leads to the first exercise with the right hand alone. */
+  const toRightHand = (t: ReturnType<typeof setup>) => {
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    t.runner.command('easier');
+    t.wait(SAY_MS + 50);
+    expect(t.view()).toMatchObject({ phase: 'ready', step: { hands: 'R', kind: 'notes', bars: [1, 4] } });
+  };
+
+  it('does not count the other hand as wrong, and goes on with both hands', () => {
+    const t = setup();
+    toRightHand(t);
+    t.perform({ ...t.view().step, hands: 'both' });
+    expect(t.view().last).toMatchObject({ outcome: { grade: 'clean', notes: 1 }, step: { hands: 'R' } });
+    expect(t.sessions[0].matches.every((m) => m.result === 'correct')).toBe(true);
+    t.wait(600);
+    expect(t.view().step.hands).toBe('both');
+  });
+
+  it('still counts keys that belong to neither hand', () => {
+    const t = setup();
+    toRightHand(t);
+    t.press(60);
+    t.press(48);
+    t.press(49);
+    expect(t.view().wrongNotes).toMatchObject([{ pitch: 49, beat: 1, held: true }]);
+    t.runner.input({ type: 'noteoff', pitch: 49, ms: performance.now(), rawMs: performance.now(), source: 'midi' });
+    expect(t.view().wrongNotes).toMatchObject([{ pitch: 49, held: false }]);
+  });
+
+  it('accepts the other hand first, before the hand being practised begins', () => {
+    const t = setup();
+    toRightHand(t);
+    t.press(48);
+    expect(t.view().phase).toBe('ready');
+    t.press(60);
+    expect(t.view().phase).toBe('playing');
+    expect(t.view().wrongNotes).toEqual([]);
+  });
+
+  it('stays with one hand when the other one is not played', () => {
+    const t = setup();
+    toRightHand(t);
+    t.perform();
+    t.wait(600);
+    expect(t.view().step.hands).not.toBe('both');
+  });
+});
+
+describe('interruptions', () => {
+  it('stops playing the example as soon as the player starts', () => {
+    const t = setup();
+    t.runner.start();
+    t.runner.command('show');
+    t.wait(SAY_MS + 200);
+    expect(t.view().phase).toBe('listening');
+    t.press(60);
+    t.press(48);
+    expect(t.view()).toMatchObject({ phase: 'playing', step: { kind: 'notes', hands: 'both' } });
+  });
+
+  const toExample = () => {
+    const t = setup();
+    t.runner.start();
+    t.runner.command('show');
+    t.wait(SAY_MS + 200);
+    expect(t.view().phase).toBe('listening');
+    return t;
+  };
+
+  it('skips just the example with any key, and waits for the first note', () => {
+    const t = toExample();
+    const said = t.said.length;
+    t.press(90);
+    expect(t.view()).toMatchObject({ phase: 'ready', step: { kind: 'notes', bars: [1, 4], hands: 'both' } });
+    t.wait(3000);
+    expect(t.view().phase).toBe('ready');
+    expect(t.said.length).toBeLessThanOrEqual(said + 1);
+    t.perform();
+    expect(t.view().last?.outcome.grade).toBe('clean');
+  });
+
+  it.each([1, 3])('skips just the example with %i taps on the coach key', (taps) => {
+    const t = toExample();
+    for (let i = 0; i < taps; i++) {
+      t.press(21);
+      t.wait(200);
+    }
+    t.wait(TAP_WINDOW_MS + 100);
+    expect(t.view()).toMatchObject({ phase: 'ready', step: { kind: 'notes', bars: [1, 4], hands: 'both' } });
+    // later on, the coach key works as usual
+    t.press(21);
+    t.wait(TAP_WINDOW_MS + 50);
+    expect(t.view().step.kind).toBe('listen');
+  });
+
+  it('goes straight to the count-in when the exercise has a metronome', () => {
+    const t = setup();
+    t.runner.start();
+    t.runner.command('easier');
+    t.runner.command('skip');
+    expect(t.view().step.kind).toBe('tempo');
+    t.runner.command('show');
+    t.wait(SAY_MS + 200);
+    t.press(90);
+    expect(t.view()).toMatchObject({ phase: 'countin', step: { kind: 'tempo' } });
+  });
+
+  it('allows for a player who is always a little late', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    let seen = 0;
+    for (let i = 0; i < 12 && seen < 2; i++) {
+      const s = t.view().step;
+      if (s.kind !== 'tempo') t.perform();
+      else {
+        while (t.view().phase !== 'playing') t.wait(10);
+        const base = performance.now() + 115;
+        const { notes } = demoNotes(song, s, base);
+        const len = demoNotes(song, s, 0).endMs;
+        for (let k = 0; k < s.reps; k++) for (const n of notes) {
+          t.wait(Math.max(0, n.atMs + k * len - performance.now()));
+          t.press(n.pitch);
+        }
+        t.wait(800);
+        seen++;
+        const late = t.view().last!.counts.late;
+        if (seen === 1) expect(late).toBeGreaterThan(0);
+        else expect(late).toBe(0);
+      }
+      t.wait(SAY_MS + 600);
+    }
+    expect(seen).toBe(2);
+  });
+});
