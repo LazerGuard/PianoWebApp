@@ -209,11 +209,57 @@ describe('one hand practised, the other one played along', () => {
     const out = [at(48, 10), at(72, 20), at(55, 990), at(74, 1000), at(76, 2000), at(48, 2010)].flatMap((n) => m.onNote(n));
     m.tick(3500);
     expect(out.map((r) => r.result)).toEqual(['correct', 'correct', 'correct']);
-    expect(m.results.otherHand).toEqual({ played: mode === 'wait' ? 2 : 3, expected: 3 });
+    expect(m.results.otherHand).toEqual({ played: mode === 'wait' ? 2 : 3, expected: 3, wrong: 0 });
   });
-  it.each(['wait', 'playalong'] as const)('%s: a note of the other hand in the wrong place is wrong', (mode) => {
+  it.each(['wait', 'playalong'] as const)('%s: a slip of the other hand is not scored, a slip of this hand is', (mode) => {
     const m = createMatcher(two, { mode, hands: 'R', tempoPct: 100, loop: [1, 1] });
     m.start(0);
-    expect(m.onNote(at(55, 0)).map((r) => r.result)).toEqual(['wrong']);
+    expect(m.onNote(at(54, 0))).toEqual([]);
+    expect(m.results.otherHand.wrong).toBe(1);
+    expect(m.onNote(at(71, 10)).map((r) => r.result)).toEqual(['wrong']);
+  });
+});
+
+describe('wait mode, following on after a mistake', () => {
+  const tune = songFromText({ bpm: 100, right: 'C4:1 D4:1 E4:1 F4:1 | G4:1 E4:1 F4:1 D4:1 | A4:1 G4:1 B4:1 C5:1', left: 'C3:2 G2:2 | C3:2 G2:2 | F2:2 G2:2' });
+  const run = (hands: 'R' | 'both', pitches: number[]) => {
+    const m = createMatcher(tune, { mode: 'wait', hands, tempoPct: 100, loop: [1, 3] }, { followOn: true });
+    m.start(0);
+    pitches.forEach((pitch, i) => m.onNote({ pitch, velocity: 60, onMs: i * 400 }));
+    return m.results;
+  };
+  const RIGHT = [60, 62, 64, 65, 67, 64, 65, 62, 69, 67, 71, 72];
+
+  it('one wrong key costs one note when the player plays on', () => {
+    const r = run('R', RIGHT.map((p, i) => (i === 2 ? 63 : p)));
+    expect(r.counts).toMatchObject({ correct: 11, wrong: 1, missed: 0 });
+    expect(r.passes[0].complete).toBe(true);
+  });
+  it('a note left out is missed, and the rest counts', () => {
+    const r = run('R', RIGHT.filter((_, i) => i !== 4));
+    expect(r.counts).toMatchObject({ correct: 11, wrong: 0, missed: 1 });
+  });
+  it('a slip onto the next note, put right at once, does not move on', () => {
+    const r = run('R', [60, 62, 65, 64, ...RIGHT.slice(3)]);
+    expect(r.counts).toMatchObject({ correct: 12, wrong: 1, missed: 0 });
+  });
+  it('a mistake in the last note but one still ends the exercise', () => {
+    expect(run('R', RIGHT.map((p, i) => (i === 10 ? 70 : p))).passes[0].complete).toBe(true);
+  });
+  it('goes back with a player who starts again from an earlier bar', () => {
+    const r = run('R', [...RIGHT.slice(0, 7), 61, ...RIGHT.slice(4)]);
+    expect(r.passes[0].complete).toBe(true);
+    expect(r.counts.wrong).toBe(1);
+  });
+  it('one hand asked, both played, one slip', () => {
+    const r = run('R', [48, 60, 62, 43, 63, 65, 48, 67, 64, 43, 65, 62, 41, 69, 67, 43, 71, 72]);
+    expect(r.counts).toMatchObject({ correct: 11, wrong: 1, missed: 0 });
+    expect(r.otherHand).toEqual({ played: 6, expected: 6, wrong: 0 });
+  });
+  it('without the option, the cursor waits as before', () => {
+    const m = createMatcher(tune, { mode: 'wait', hands: 'R', tempoPct: 100, loop: [1, 3] });
+    m.start(0);
+    [60, 63, 64, 65].forEach((pitch, i) => m.onNote({ pitch, velocity: 60, onMs: i * 400 }));
+    expect(m.state.cursor).toBe(1);
   });
 });

@@ -1,13 +1,13 @@
 // Lesson with the coach: one tap to begin, then everything happens from the piano. The coach says what to do,
 // counts in, listens, and picks the next exercise (src/lesson). Fills the screen, for a tablet on the music stand.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { refreshTasksAfterSession } from '../../coach/store';
 import { db } from '../../core/db';
-import { pitchName } from '../../core/music';
+import { pitchName, playableNotes } from '../../core/music';
 import { loadSettings, saveSettings } from '../../core/settings';
 import type { Song } from '../../core/types';
 import { LessonRunner, type LessonView } from '../../lesson/runner';
-import { handsIn, splitSections } from '../../lesson/sections';
+import { handsIn, inBars, splitSections } from '../../lesson/sections';
 import { LINES, phraseClips, phraseText } from '../../lesson/speech';
 import type { LessonCommand, LessonSave } from '../../lesson/types';
 import type { MatchCounts } from '../../matcher/matcher';
@@ -20,6 +20,7 @@ import { getAudioContext, Metronome } from '../practice/metronome';
 import { PianoRollView, type RollFrame } from '../practice/PianoRollView';
 import { SheetMusicView } from '../practice/SheetMusicView';
 import { useWakeLock } from '../practice/useWakeLock';
+import { nameIn, slipText } from '../practice/sheetMarks';
 import { KeyHint } from './KeyHint';
 import { playPiano } from './pianoSound';
 import { preloadVoice, speak } from './voice';
@@ -145,6 +146,10 @@ export function LessonPage({ song }: { song: Song }) {
   const ready = pianoLive(midi) || (midi.remote?.state === 'connected' && midi.remote.pianoConnected);
   const back = routeHref({ page: 'practise', songId: song.id });
 
+  const bars = view?.step.bars;
+  const hands = view?.step.hands;
+  const remind = useMemo(() => (bars && hands ? playableNotes(song, hands).filter((n) => inBars(n.measure, bars)).map((n) => n.id) : []), [song, bars, hands]);
+
   if (!view) {
     const parts = saved?.sections.filter((s) => s.learned).length ?? 0;
     const resumed = !!saved && parts > 0;
@@ -187,7 +192,7 @@ export function LessonPage({ song }: { song: Song }) {
   const keyWorks = !song.notes.some((n) => n.pitch === coachKey);
   const addOther = step.kind !== 'listen' && step.hands !== 'both' && handsIn(song, step.bars).length === 2;
   const say = step.say.map(phraseText).filter(Boolean).join(' ');
-  const bars = step.bars[0] === step.bars[1] ? `Bar ${step.bars[0]}` : `Bars ${step.bars[0]}–${step.bars[1]}`;
+  const barsText = step.bars[0] === step.bars[1] ? `Bar ${step.bars[0]}` : `Bars ${step.bars[0]}–${step.bars[1]}`;
   const how = step.kind === 'notes' ? 'Your own pace' : `${Math.round((song.tempoBpm * step.tempoPct) / 100)} bpm`;
   const status = view.taps ? `${view.taps}×` : phase === 'listening' ? 'Listen' : phase === 'countin' ? String(view.countIn) : phase === 'playing' ? 'Your turn' : phase === 'ready' ? 'Play the first note' : 'Coach';
   return (
@@ -205,10 +210,10 @@ export function LessonPage({ song }: { song: Song }) {
         <div className="ls-status" data-testid="lesson-status">{status}</div>
         <div className="ls-say">
           <p className="ls-now" data-testid="lesson-step">
-            <strong>{HANDS[step.hands]}</strong> · {bars} · {how}{step.reps > 1 ? ' · 2×' : ''}
+            <strong>{HANDS[step.hands]}</strong> · {barsText} · {how}{step.reps > 1 ? ' · 2×' : ''}
           </p>
           {addOther && <p className="ls-other">Add the {step.hands === 'R' ? 'left' : 'right'} hand whenever you like. It is not scored.</p>}
-          <p className="ls-words">{say}</p>
+          {view.slip ? <p className="ls-words ls-slip" data-testid="lesson-slip">{slipText(song, view.slip.played, view.slip.wanted)}</p> : <p className="ls-words">{say}</p>}
         </div>
         {view.last && (
           <div className={`ls-last ${view.last.outcome.grade}`}>
@@ -235,9 +240,9 @@ export function LessonPage({ song }: { song: Song }) {
         ))}
       </div>
       {problem && <p className="ls-warn" role="alert">{problem}</p>}
-      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
+      {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} remind={remind} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
       {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
-      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} pressed={down} wrong={view.wrongNotes.filter((w) => w.offMs === undefined).map((w) => w.pitch)} />}
+      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck || view.slip ? view.expected : []} strong={view.stuck || !!view.slip} nameOf={(p) => nameIn(song, p)} pressed={down} wrong={view.wrongNotes.filter((w) => w.offMs === undefined).map((w) => w.pitch)} />}
     </div>
   );
 }

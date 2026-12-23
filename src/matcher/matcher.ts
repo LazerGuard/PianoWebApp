@@ -2,6 +2,7 @@
 //
 // Wait mode: the cursor stops at each chord until all its pitches are played (any order).
 // Play-along mode: each expected note has a due time; played notes are matched by pitch and time.
+import { readNote, type Reading } from './align';
 import { beatsToMs, groupChords, measureAtBeat, msToBeats, playableNotes } from '../core/music';
 import type { MatchRecord, MatchResultKind, PlayedNote, ScoreNote, SessionSettings, Song } from '../core/types';
 
@@ -10,6 +11,11 @@ export type MatcherOptions = {
   timingWindowScale?: number;
   /** Extra delay before a note is declared missed (e.g. latencyMs + a frame), so late-arriving input can still match. */
   missGraceMs?: number;
+  /**
+   * Wait mode: do not hold a player up who plays on after a mistake, or goes back a little. The cursor follows, and the
+   * notes left out are missed.
+   */
+  followOn?: boolean;
   /** First bar to play when not looping (default 1). */
   startMeasure?: number;
   /** Base windows at 100% tempo, before scaling. */
@@ -58,7 +64,7 @@ export type MatcherResults = {
    * Practising one hand: notes of the other hand that were played along with it, of those there were in the finished passes.
    * They are not judged.
    */
-  otherHand: { played: number; expected: number };
+  otherHand: { played: number; expected: number; /** Keys in the range of the other hand that are not in the music there. */ wrong: number };
   /** Latest judgement per score note id (current pass wins). */
   noteStatus: Record<string, MatchResultKind>;
 };
@@ -81,6 +87,23 @@ export type Matcher = {
 };
 
 export const emptyCounts = (): MatchCounts => ({ correct: 0, early: 0, late: 0, wrong: 0, missed: 0, extra: 0 });
+
+/**
+ * Appends the records of one key press or tick. After a mistake, a key may turn out to belong elsewhere: its new records take
+ * the place of the old ones. And a note that is hit after all was not missed.
+ */
+export function addRecords(list: MatchRecord[], added: readonly MatchRecord[]): void {
+  if (!added.length) return;
+  const keys = new Set(added.flatMap((r) => (r.playedIndex === undefined ? [] : [r.playedIndex])));
+  const hits = new Set(added.flatMap((r) => (r.scoreNoteId && r.result !== 'missed' ? [`${r.pass}:${r.scoreNoteId}`] : [])));
+  let kept = 0;
+  for (const r of list) {
+    const replaced = r.playedIndex !== undefined ? keys.has(r.playedIndex) : r.result === 'missed' && hits.has(`${r.pass}:${r.scoreNoteId}`);
+    if (!replaced) list[kept++] = r;
+  }
+  list.length = kept;
+  list.push(...added);
+}
 
 /** Share of judged events that were hits (correct, early or late). Wrong notes are not double-counted as misses. */
 export function accuracyOf(c: MatchCounts): number {
@@ -133,6 +156,18 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   const lastOnset0 = rangeNotes[rangeNotes.length - 1]?.onsetBeats ?? -Infinity;
   const otherNotes = settings.hands === 'both' ? [] : playableNotes(song, settings.hands === 'L' ? 'R' : 'L').filter((n) => n.measure >= fromBar && n.measure <= toBar);
   const otherPlayed = new Set<string>();
+  let otherWrong = 0;
+  const NEAR_BEATS = 4;
+  /** A key that is in neither hand's notes: closer to what the other hand plays around here? */
+  const nearerOther = (pitch: number, beat: number): boolean => {
+    const distance = (notes: ScoreNote[]) => {
+      const near = notes.filter((n) => Math.abs(n.onsetBeats - beat) <= NEAR_BEATS);
+      return Math.min(...(near.length ? near : notes).map((n) => Math.abs(n.pitch - pitch)));
+    };
+    if (!otherNotes.length || distance(otherNotes) >= distance(rangeNotes)) return false;
+    otherWrong++;
+    return true;
+  };
   const passLenMs = Math.max(1, beatsToMs(rangeEndBeat - rangeStartBeat, bpm));
 
   const records: MatchRecord[] = [];
@@ -244,10 +279,15 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   };
   /** Wait mode: a note of the other hand between the chord played last and the one waited for. */
   const otherHandHere = (pitch: number): boolean => {
-    const to = chords[chordIdx]?.[0].onsetBeats ?? rangeEndBeat;
-    const from = chordIdx > 0 ? chords[chordIdx - 1][0].onsetBeats : -Infinity;
+    // hands are rarely exactly together, and one may run ahead while the other looks for a note
+    const LOOSE_BEATS = 1.5;
     const EPS = 0.05;
-    const here = otherNotes.find((n) => n.pitch === pitch && n.onsetBeats >= from - EPS && n.onsetBeats <= to + EPS);
+    // after a mistake the player may already be some chords further on
+    const ahead = Math.min(chordIdx + (slip?.keys.length ?? 0), chords.length - 1);
+    const to = (chords[ahead]?.[0].onsetBeats ?? rangeEndBeat) + LOOSE_BEATS;
+    const from = (chordIdx > 0 ? chords[chordIdx - 1][0].onsetBeats : -Infinity) - LOOSE_BEATS;
+    const fits = otherNotes.filter((n) => n.pitch === pitch && n.onsetBeats >= from - EPS && n.onsetBeats <= to + EPS);
+    const here = fits.find((n) => !otherPlayed.has(`${waitPass}:${n.id}`)) ?? fits[0];
     if (here) otherPlayed.add(`${waitPass}:${here.id}`);
     // the end of the repeat before this one
     return !!here || (chordIdx === 0 && waitPass > 0 && otherNotes.some((n) => n.pitch === pitch && n.onsetBeats >= lastOnset0 - EPS));
@@ -259,6 +299,107 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       list.push(n);
       pending.set(n.pitch, list);
     }
+  };
+
+  // Following on after a mistake: the keys since then, and the ways to read them (chords are counted on through the repeats).
+  type Slip = { keys: { p: PlayedNote; playedIndex: number }[]; readings: Reading[]; /** Cost of the reading on show. */ cost: number; /** Chords completed since the last wrong key. */ clean: number };
+  let slip: Slip | undefined;
+  const CLEAN_CHORDS = 4;
+  const MAX_KEYS = 48;
+  /** Wrong keys for this chord. After a few tries at a chord that is mostly right, the music goes on. */
+  const MAX_TRIES = 4;
+  let tries = 0;
+  /** The chord just completed after a mistake: a player who strikes all of it again finishes a moment later. */
+  let repaired: { pitches: Set<number>; at: number } | undefined;
+  const REPAIR_MS = 150;
+  const nextChord = () => {
+    repaired = tries ? { pitches: chordPitches(chordIdx), at: lastTime } : undefined;
+    tries = 0;
+    if (slip && ++slip.clean >= CLEAN_CHORDS) slip = undefined;
+    passes[waitPass].complete = chordIdx === chords.length - 1;
+    chordIdx++;
+    if (chordIdx >= chords.length) {
+      if (loop) {
+        chordIdx = 0;
+        waitPass++;
+        ensurePassEntry(waitPass, lastTime);
+      } else waitFinished = true;
+    }
+    if (!waitFinished) loadChord();
+  };
+  const hitPending = (pitch: number, playedIndex: number, out: MatchRecord[]) => {
+    // One key press satisfies every expected note of that pitch in the chord (e.g. both hands on C4).
+    for (const n of pending.get(pitch) ?? []) emit({ scoreNoteId: n.id, playedIndex, result: 'correct' }, waitPass, out);
+    pending.delete(pitch);
+    if (pending.size === 0) nextChord();
+  };
+  /** Shows another reading of the keys since the mistake: judges them again and moves the cursor. */
+  const reread = (keys: Slip['keys'], to: Reading, out: MatchRecord[]) => {
+    const n = chords.length;
+    const fresh: MatchRecord[] = [];
+    for (const { chord, note } of to.placed) {
+      for (const x of chords[chord % n]) {
+        if (x.pitch === keys[note].p.pitch) fresh.push({ scoreNoteId: x.id, playedIndex: keys[note].playedIndex, result: 'correct', pass: Math.floor(chord / n) });
+      }
+    }
+    // a key that was right in the old reading and is not in the new one
+    const placed = new Set(to.placed.map((x) => x.note));
+    const wrongAt = (note: number) => to.placed.findLast((x) => x.note < note)?.chord ?? to.placed[0]?.chord ?? to.chord;
+    keys.forEach((k, i) => {
+      const old = records.filter((r) => r.playedIndex === k.playedIndex);
+      if (placed.has(i) || !old.length || old[0].result === 'wrong') return;
+      const chord = wrongAt(i);
+      fresh.push({ scoreNoteId: old[0].scoreNoteId, playedIndex: k.playedIndex, result: 'wrong', pass: Math.floor(chord / n) });
+    });
+    ensurePassEntry(Math.floor(to.chord / n), lastTime);
+    addRecords(records, fresh);
+    // what was passed over, and not even tried
+    const seen = new Set(records.map((r) => `${r.pass}:${r.scoreNoteId}`));
+    const missed: MatchRecord[] = [];
+    const complete = to.got.size === chordPitches(to.chord % n).size;
+    for (let k = Math.min(waitPass * n + chordIdx, ...to.placed.map((x) => x.chord)); k < to.chord + (complete ? 1 : 0); k++) {
+      const pass = Math.floor(k / n);
+      for (const x of chords[k % n]) if (!seen.has(`${pass}:${x.id}`)) missed.push({ scoreNoteId: x.id, result: 'missed', pass });
+    }
+    addRecords(records, missed);
+    out.length = 0;
+    out.push(...fresh, ...missed);
+    for (const r of out) if (r.scoreNoteId) noteStatus[r.scoreNoteId] = r.result;
+    passes.forEach((s, i) => {
+      passRecords[i] = records.filter((r) => r.pass === i);
+      s.counts = countRecords(passRecords[i]);
+      s.accuracy = accuracyOf(s.counts);
+      s.complete = i < Math.floor(to.chord / n);
+    });
+    // hammering away at one chord is not going back and coming again
+    if (to.chord !== waitPass * n + chordIdx) tries = 0;
+    waitPass = Math.floor(to.chord / n);
+    chordIdx = to.chord % n;
+    loadChord();
+    for (const pitch of to.got) pending.delete(pitch);
+    if (!pending.size) nextChord();
+    repaired = undefined;
+  };
+  /** After every key from a mistake on: is the player still where the cursor is? `from`: where the cursor was before this key. */
+  const followPlayer = (p: PlayedNote, playedIndex: number, cost: number, from: Reading, out: MatchRecord[]) => {
+    if (!slip) {
+      if (!cost) return;
+      slip = { keys: [], readings: [from], cost: 0, clean: 0 };
+    }
+    const n = chords.length;
+    const pitches = (k: number) => (k >= n && !loop ? undefined : chordPitches(k % n));
+    slip.keys.push({ p, playedIndex });
+    slip.cost += cost;
+    if (cost) slip.clean = 0;
+    slip.readings = readNote(pitches, slip.readings, p.pitch, slip.keys.length - 1, Math.floor(from.chord / n) * n);
+    const best = slip.readings[0];
+    if (!best) return;
+    const atEnd = best.chord % n === n - 1 && best.got.size === chordPitches(n - 1).size;
+    if (best.cost + (atEnd ? 0.5 : 1) <= slip.cost) {
+      slip.cost = best.cost;
+      reread(slip.keys, best, out);
+    }
+    if (slip && slip.keys.length >= MAX_KEYS) slip = undefined;
   };
 
   const start = (atMs: number) => {
@@ -273,6 +414,9 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
     } else {
       chordIdx = 0;
       waitPass = 0;
+      slip = undefined;
+      tries = 0;
+      repaired = undefined;
       waitFinished = chords.length === 0;
       loadChord();
     }
@@ -331,7 +475,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       markCompletePasses();
       return;
     }
-    if (otherHandNow(p.pitch, t)) return;
+    if (otherHandNow(p.pitch, t) || nearerOther(p.pitch, rangeStartBeat + msToBeats(loop ? Math.max(0, t - t0) % passLenMs : t - t0, bpm))) return;
     const w = bestAnyFresh >= 0 ? bestAnyFresh : bestAny;
     if (w >= 0) {
       const e = expected[w];
@@ -348,8 +492,9 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       emit({ playedIndex, result: 'extra' }, waitPass, out);
       return;
     }
+    if (repaired && p.onMs - repaired.at <= REPAIR_MS && repaired.pitches.has(p.pitch)) return;
     if (!pending.has(p.pitch) && !restart?.left.has(p.pitch) && otherHandHere(p.pitch)) return;
-    if (wantsRestart(p, playedIndex)) {
+    if (!opts.followOn && wantsRestart(p, playedIndex)) {
       // The unfinished pass stays incomplete; the notes that led here open a new one.
       const notes = restart!.notes;
       restart = undefined;
@@ -365,32 +510,34 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       loadChord();
       return;
     }
+    const from: Reading = { chord: waitPass * chords.length + chordIdx, got: new Set([...chordPitches(chordIdx)].filter((x) => !pending.has(x))), cost: 0, placed: [] };
     const list = pending.get(p.pitch);
     if (list?.length) {
-      // One key press satisfies every expected note of that pitch in the chord (e.g. both hands on C4).
-      for (const n of list) emit({ scoreNoteId: n.id, playedIndex, result: 'correct' }, waitPass, out);
-      pending.delete(p.pitch);
-      if (pending.size === 0) {
-        passes[waitPass].complete = chordIdx === chords.length - 1;
-        chordIdx++;
-        if (chordIdx >= chords.length) {
-          if (loop) {
-            chordIdx = 0;
-            waitPass++;
-            ensurePassEntry(waitPass, p.onMs);
-          } else {
-            waitFinished = true;
-          }
-        }
-        if (!waitFinished) loadChord();
-      }
+      hitPending(p.pitch, playedIndex, out);
+      followPlayer(p, playedIndex, 0, from, out);
       return;
     }
     const chord = chords[chordIdx] ?? [];
     // Re-striking a pitch of this chord that was already satisfied is harmless.
-    if (chord.some((n) => n.pitch === p.pitch)) return;
+    if (chord.some((n) => n.pitch === p.pitch)) {
+      // ... but it may also be the next note, played on after a mistake
+      if (opts.followOn) followPlayer(p, playedIndex, 0.5, from, out);
+      return;
+    }
+    if (nearerOther(p.pitch, chord[0]?.onsetBeats ?? rangeStartBeat)) return;
     const target = [...pending.values()][0]?.[0];
     emit({ scoreNoteId: target?.id, playedIndex, result: 'wrong' }, waitPass, out);
+    if (!opts.followOn) return;
+    tries++;
+    const at = chordIdx;
+    followPlayer(p, playedIndex, 1, from, out);
+    if (chordIdx === at && tries >= MAX_TRIES && pending.size < chordPitches(chordIdx).size) {
+      for (const list of pending.values()) for (const n of list) {
+        if (!passRecords[waitPass].some((r) => r.scoreNoteId === n.id)) emit({ scoreNoteId: n.id, result: 'missed' }, waitPass, out);
+      }
+      nextChord();
+      slip = undefined;
+    }
   };
 
   const onNote = (p: PlayedNote): MatchRecord[] => {
@@ -444,7 +591,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
     const counts = countRecords(records);
     const judged = otherNotes.filter((n) => n.onsetBeats <= lastOnset0 + 0.05).map((n) => n.id);
     const done = passes.filter((p) => p.complete).map((p) => p.pass);
-    const otherHand = { played: done.reduce((a, p) => a + judged.filter((id) => otherPlayed.has(`${p}:${id}`)).length, 0), expected: judged.length * done.length };
+    const otherHand = { played: done.reduce((a, p) => a + judged.filter((id) => otherPlayed.has(`${p}:${id}`)).length, 0), expected: judged.length * done.length, wrong: otherWrong };
     return { otherHand, records: [...records], played: [...played], passes: passes.map((p) => ({ ...p, counts: { ...p.counts } })), counts, accuracy: accuracyOf(counts), noteStatus: { ...noteStatus } };
   };
 

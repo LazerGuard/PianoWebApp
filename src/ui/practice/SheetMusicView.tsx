@@ -4,7 +4,7 @@ import type { GraphicalNote, OpenSheetMusicDisplay } from 'opensheetmusicdisplay
 import type { MatchResultKind, Song } from '../../core/types';
 import { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
 import { STATUS_COLOURS } from './rollLayout';
-import { drawPlayed, markNote, type PlayedMark } from './sheetMarks';
+import { drawPlayed, drawReminders, markNote, type PlayedMark } from './sheetMarks';
 
 export type SheetMusicViewProps = {
   song: Song;
@@ -16,11 +16,13 @@ export type SheetMusicViewProps = {
   /** Wrong keys to show as red notes. */
   wrongNotes?: readonly PlayedMark[];
   zoom?: number;
+  /** Notes (ids) to remind of a flat or sharp that is not written beside them. */
+  remind?: readonly string[];
   /** Bars to mark (first and last bar number). */
   highlight?: readonly [number, number];
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -176,6 +178,10 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colou
       colouredRef.current.set(id, kind);
     }
   }, [noteStatus, renderGen, colourEpoch]);
+
+  useEffect(() => {
+    if (hostRef.current && mapRef.current) drawReminders(hostRef.current, mapRef.current.byNote, remind ?? []);
+  }, [remind, renderGen]);
 
   // The wrong keys that were played.
   useEffect(() => {
