@@ -131,6 +131,9 @@ export function PractisePage({ song, songs, bar, hands, onPickSong, pendingTask,
     <div className="app-page app-practise">
       <div className="app-pagebar">
         <SongPicker songs={songs} value={song.id} onChange={onPickSong} />
+        <a className="app-btn app-btn--primary app-lesson-btn" href={routeHref({ page: 'lesson', songId: song.id })} data-testid="start-lesson">
+          Lesson with the coach
+        </a>
         {following && (
           <div className="app-note app-note--follow" role="status" data-testid="follow-hint">
             <span className="app-live-dot" aria-hidden />

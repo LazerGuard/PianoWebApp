@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { groupChords, playableNotes, songFromText } from '../core/music';
+import type { Session } from '../core/types';
+import { inBars } from './sections';
+import { AWAY_MS, demoNotes, HINT_MS, LessonRunner, TAP_WINDOW_MS, type LessonOptions, type LessonView } from './runner';
+import type { LessonSave, LessonStep, Phrase } from './types';
+
+const song = songFromText({
+  bpm: 100,
+  right: 'C4:1 D4:1 E4:1 F4:1 | G4:2 E4:2 | F4:1 A4:1 G4:1 F4:1 | E4:4 | D4:1 E4:1 F4:1 G4:1 | A4:2 F4:2 | E4:1 D4:1 C4:1 D4:1 | C4:4',
+  left: 'C3:4 | G2:4 | F2:4 | C3:4 | G2:4 | F2:4 | G2:4 | C3:4',
+});
+const SAY_MS = 1000;
+
+function setup(opts: LessonOptions = {}, saved?: LessonSave) {
+  const said: Phrase[][] = [];
+  const views: LessonView[] = [];
+  const sessions: Session[] = [];
+  let save: LessonSave | undefined;
+  const log = { silenced: 0, demos: 0, metronomes: 0 };
+  const now = () => performance.now();
+  const runner = new LessonRunner(song, {
+    now,
+    say: (p, done) => {
+      said.push(p);
+      const t = setTimeout(done, SAY_MS);
+      return () => {
+        log.silenced++;
+        clearTimeout(t);
+      };
+    },
+    play: () => {
+      log.demos++;
+      return () => undefined;
+    },
+    metronome: () => {
+      log.metronomes++;
+      return () => undefined;
+    },
+    onAttempt: (s, x) => {
+      sessions.push(s);
+      save = x;
+    },
+    onChange: (v) => views.push(v),
+  }, { coachKey: 21, ...opts }, saved);
+  const view = () => views[views.length - 1];
+  const press = (pitch: number) => runner.input({ type: 'noteon', note: { pitch, velocity: 60, onMs: now() }, rawMs: now(), source: 'midi' });
+  const wait = (ms: number) => vi.advanceTimersByTime(ms);
+  /** Plays the current exercise without a mistake, whatever it is. */
+  const perform = (s: LessonStep = view().step) => {
+    const chords = groupChords(playableNotes(song, s.hands).filter((n) => inBars(n.measure, s.bars)));
+    if (s.kind === 'notes') {
+      for (let k = 0; k < s.reps; k++) for (const c of chords) {
+        for (const n of c) press(n.pitch);
+        wait(400);
+      }
+      return;
+    }
+    while (view().phase !== 'playing' && view().step === s) wait(10);
+    const { notes } = demoNotes(song, s, now());
+    const len = demoNotes(song, s, 0).endMs;
+    const all = Array.from({ length: s.reps }, (_, k) => notes.map((n) => n.pitch).map((p, i) => ({ p, at: notes[i].atMs + k * len }))).flat();
+    for (const n of all) {
+      wait(Math.max(0, n.at - now()));
+      press(n.p);
+    }
+    wait(800);
+  };
+  return { runner, said, view, press, wait, perform, sessions, log, saved: () => save };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('LessonRunner', () => {
+  it('speaks, waits for the first note, judges, and goes on by itself', () => {
+    const t = setup();
+    t.runner.start();
+    expect(t.view()).toMatchObject({ phase: 'speaking', step: { kind: 'notes', bars: [1, 4], hands: 'both' } });
+    t.wait(SAY_MS + 50);
+    expect(t.view().phase).toBe('ready');
+    t.perform();
+    expect(t.sessions).toHaveLength(1);
+    expect(t.view().last?.outcome.grade).toBe('clean');
+    t.wait(600);
+    expect(t.view().step.id).toBeGreaterThan(1);
+    expect(t.said.length).toBeGreaterThan(1);
+  });
+
+  it('starts at once when the player plays into the instructions', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(200);
+    t.press(60);
+    t.press(48);
+    expect(t.view().phase).toBe('playing');
+    expect(t.log.silenced).toBeGreaterThan(0);
+  });
+
+  it('gets through a whole piece without a single click', () => {
+    const t = setup();
+    t.runner.start();
+    for (let i = 0; i < 40 && !t.view().finished; i++) {
+      t.wait(SAY_MS + 600);
+      if (t.view().step.kind === 'listen') t.wait(20000);
+      else t.perform();
+      t.wait(500);
+    }
+    expect(t.view().finished).toBe(true);
+    expect(t.sessions.every((s) => s.matches.length > 0)).toBe(true);
+    // nobody is hurried on after the last run
+    t.wait(SAY_MS + 100);
+    expect(t.view().phase).toBe('ready');
+  });
+
+  it('shows the keys when the player is stuck, and plays the part after many wrong keys', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    t.press(60);
+    t.press(48);
+    t.wait(HINT_MS + 100);
+    expect(t.view()).toMatchObject({ stuck: true, expected: [62] });
+    for (let i = 0; i < 9; i++) t.press(66);
+    expect(t.view().last?.outcome.grade).toBe('lost');
+    t.wait(SAY_MS + 600);
+    expect(t.view().phase).toBe('listening');
+    expect(t.log.demos).toBe(1);
+    t.wait(20000);
+    expect(t.view().step.kind).toBe('notes');
+    expect(t.view().step.hands).toBe('R');
+  });
+
+  it('starts for a player who misses the first chord', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    for (const p of [61, 63]) t.press(p);
+    expect(t.view().phase).toBe('ready');
+    t.press(66);
+    expect(t.view().phase).toBe('playing');
+    for (let i = 0; i < 7; i++) t.press(66);
+    t.wait(500);
+    expect(t.view().last?.outcome.grade).toBe('lost');
+  });
+
+  it('waits for a player who is not there, and does not judge them', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    t.wait(AWAY_MS + 5000);
+    expect(t.said[t.said.length - 1]).toEqual([{ id: 'waiting' }]);
+    const n = t.said.length;
+    t.wait(10 * AWAY_MS);
+    expect(t.said).toHaveLength(n); // says it once
+    expect(t.sessions).toHaveLength(0);
+    t.press(60);
+    t.press(48);
+    expect(t.view().phase).toBe('playing');
+    t.wait(AWAY_MS + 100);
+    expect(t.view().phase).toBe('ready');
+    expect(t.sessions).toHaveLength(0);
+  });
+
+  it('counts in for metronome exercises, and starts over when nobody plays', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    t.perform(); // clean at an easy pace: the metronome comes next
+    t.wait(600 + SAY_MS);
+    while (t.view().step.kind !== 'tempo') {
+      t.perform();
+      t.wait(600 + SAY_MS);
+    }
+    t.wait(100);
+    expect(t.view().phase).toBe('countin');
+    expect(t.log.metronomes).toBe(1);
+    const before = t.sessions.length;
+    t.wait(20000);
+    expect(t.view().phase).toBe('ready');
+    expect(t.sessions).toHaveLength(before);
+  });
+
+  it('takes one, two or three taps on the lowest key as commands', () => {
+    const t = setup();
+    t.runner.start();
+    t.wait(SAY_MS + 50);
+    t.press(21);
+    t.wait(TAP_WINDOW_MS + 20);
+    expect(t.view().step.kind).toBe('listen');
+    t.wait(SAY_MS + 20000);
+    expect(t.view().step).toMatchObject({ kind: 'notes', hands: 'both' });
+    for (let i = 0; i < 2; i++) {
+      t.press(21);
+      t.wait(200);
+    }
+    t.wait(TAP_WINDOW_MS);
+    expect(t.view().step.hands).toBe('R');
+    const id = t.view().step.id;
+    for (let i = 0; i < 3; i++) {
+      t.press(21);
+      t.wait(200);
+    }
+    t.wait(TAP_WINDOW_MS);
+    expect(t.view().step.id).toBe(id + 1);
+    expect(t.view().step.hands === 'R' && t.view().step.kind === 'notes').toBe(false);
+    expect(t.sessions).toHaveLength(0);
+  });
+
+  it('leaves the coach key alone when the song needs it', () => {
+    expect(setup({ coachKey: 60 }).runner.coachKey).toBeUndefined();
+    expect(setup({ coachKey: 21 }).runner.coachKey).toBe(21);
+  });
+});

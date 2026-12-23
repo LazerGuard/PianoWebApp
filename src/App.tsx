@@ -11,6 +11,7 @@ import { DetectBanner, useAutoDetect } from './ui/detect';
 import { nextSuppression, shouldAutoOpen, type UndoSuppression } from './ui/detect/autoOpen';
 import type { TrackerResult } from './detect/tracker';
 import { LibraryScreen } from './ui/library';
+import { LessonPage } from './ui/lesson/LessonPage';
 import { LinkPage } from './ui/link/LinkPage';
 import { PhotoImportScreen } from './ui/photo/PhotoImportScreen';
 import { dismissWelcome, loadLastSongId, saveLastSongId, subscribeNotes, useSongMap, useSongs, welcomeDismissed } from './ui/app/data';
@@ -66,7 +67,7 @@ export default function App() {
   }, [receiving]);
 
   // Resolve the song for the Practise / Progress pages: URL, else last song, else the first song.
-  const wantsSong = route.page === 'practise' || route.page === 'progress';
+  const wantsSong = route.page === 'practise' || route.page === 'progress' || route.page === 'lesson';
   const routeSongId = wantsSong ? route.songId : undefined;
   const fallbackId = lastSongId && songMap.has(lastSongId) ? lastSongId : songs?.find((s) => s.id === 'ode-to-joy')?.id ?? songs?.[0]?.id;
   useEffect(() => {
@@ -97,7 +98,7 @@ export default function App() {
   // In Follow mode it also listens there: after a pause, starting another piece opens it.
   const [followMode, setFollowMode] = useState(false);
   const onPractise = route.page === 'practise';
-  const detectOn = !!songs?.length && route.page !== 'photo' && (!onPractise || followMode);
+  const detectOn = !!songs?.length && route.page !== 'photo' && route.page !== 'lesson' && (!onPractise || followMode);
   const detect = useAutoDetect(songs ?? EMPTY, subscribeNotes, { enabled: detectOn });
   const detected = detect.result.status === 'tracking' && detect.result.confidence >= 0.25 && !!detect.result.songId;
   const detectedHands = detect.result.hands;
@@ -201,6 +202,8 @@ export default function App() {
         </p>
       </div>
     );
+  } else if (route.page === 'lesson') {
+    body = song ? <LessonPage key={song.id} song={song} /> : <p className="app-empty">Pick a song in the Library to start a lesson.</p>;
   } else if (route.page === 'practise') {
     body = song ? (
       <PractisePage

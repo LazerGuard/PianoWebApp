@@ -13,9 +13,11 @@ export type SheetMusicViewProps = {
   /** Change to clear all colours (e.g. a new loop pass or a new session). */
   colourEpoch?: number;
   zoom?: number;
+  /** Bars to mark (first and last bar number). */
+  highlight?: readonly [number, number];
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, zoom = 1.05 }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -136,6 +138,15 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
     return () => ro.disconnect();
   }, []);
 
+  // Marked bars: one box per system behind the notes.
+  const [ranges, setRanges] = useState<Box[]>([]);
+  const from = highlight?.[0];
+  const to = highlight?.[1];
+  useEffect(() => {
+    const osmd = osmdRef.current;
+    setRanges(osmd && mapRef.current && from !== undefined && to !== undefined ? barBoxes(osmd, song, from, to) : []);
+  }, [song, from, to, renderGen]);
+
   // Clear colours on a new pass / session.
   useEffect(() => {
     const map = mapRef.current;
@@ -169,9 +180,34 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
       {status === 'none' && <p className="pr-note">No notation available for this song: use the piano roll.</p>}
       {status === 'loading' && <p className="pr-note">Loading notation…</p>}
       {status === 'error' && <p className="pr-note pr-error">Could not display the notation ({error}). The piano roll still works.</p>}
+      {ranges.map((r) => <div key={`${r.left},${r.top}`} className="pr-range" style={r} aria-hidden />)}
       <div ref={hostRef} className="pr-sheet-host" />
     </div>
   );
+}
+
+type Box = { left: number; top: number; width: number; height: number };
+
+/** Where the bars from..to stand, one box per line of music, in pixels from the top left of the sheet. */
+function barBoxes(osmd: OpenSheetMusicDisplay, song: Song, from: number, to: number): Box[] {
+  const UNIT = 10 * osmd.zoom; // OSMD measures in tenths of a staff space
+  const STAFF = 4;
+  const MARGIN = 2.5;
+  const out: Box[] = [];
+  song.measures.forEach((m, i) => {
+    if (m.index < from || m.index > to) return;
+    const staves = (osmd.GraphicSheet?.MeasureList[i] ?? []).filter(Boolean);
+    if (!staves.length) return;
+    const pos = staves.map((s) => s.PositionAndShape);
+    const left = pos[0].AbsolutePosition.x * UNIT;
+    const width = pos[0].Size.width * UNIT;
+    const top = (Math.min(...pos.map((p) => p.AbsolutePosition.y)) - MARGIN) * UNIT;
+    const height = (Math.max(...pos.map((p) => p.AbsolutePosition.y)) + STAFF + MARGIN) * UNIT - top;
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.top - top) < 1) last.width = left + width - last.left;
+    else out.push({ left, top, width, height });
+  });
+  return out;
 }
 
 function paint(g: GraphicalNote, colour: string) {

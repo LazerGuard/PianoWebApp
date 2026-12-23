@@ -16,7 +16,7 @@ const NAV: { page: Route['page']; label: string }[] = [
 
 export function TopBar({ route, midi, link, lastSongId }: Props) {
   const status = midiStatus(midi);
-  const current = route.page === 'photo' ? 'library' : route.page;
+  const current = route.page === 'photo' ? 'library' : route.page === 'lesson' ? 'practise' : route.page;
   return (
     <header className="app-top">
       <a className="app-brand" href={routeHref({ page: 'library' })}>
