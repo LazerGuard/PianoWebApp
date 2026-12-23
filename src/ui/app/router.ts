@@ -1,4 +1,4 @@
-// Hash-based routing (#/library, #/practise/<songId>?bar=N, #/progress/<songId>, #/settings, #/photo).
+// Hash-based routing (#/library, #/practise/<songId>?bar=N, #/progress/<songId>, #/settings, #/photo, #/link/<code>).
 // Hash routes need no server rewrites, so the app works from any sub-path (e.g. GitHub Pages).
 import { useEffect, useState } from 'react';
 
@@ -7,7 +7,9 @@ export type Route =
   | { page: 'practise'; songId?: string; bar?: number; hands?: 'L' | 'R' | 'both' }
   | { page: 'progress'; songId?: string }
   | { page: 'settings' }
-  | { page: 'photo' };
+  | { page: 'photo' }
+  /** Link an iPad to the computer; with a code (from the QR code) it connects straight away. */
+  | { page: 'link'; code?: string };
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '');
@@ -39,6 +41,8 @@ export function parseHash(hash: string): Route {
       return { page: 'settings' };
     case 'photo':
       return { page: 'photo' };
+    case 'link':
+      return { page: 'link', ...(parts[1] ? { code: parts[1] } : {}) };
     default:
       return { page: 'library' };
   }
@@ -56,6 +60,8 @@ export function routeHref(r: Route): string {
     }
     case 'progress':
       return `#/progress${r.songId ? `/${encodeURIComponent(r.songId)}` : ''}`;
+    case 'link':
+      return `#/link${r.code ? `/${encodeURIComponent(r.code)}` : ''}`;
     default:
       return `#/${r.page}`;
   }

@@ -1,10 +1,11 @@
+import type { LinkState } from '../../link';
 import type { MidiSnapshot } from '../../midi/midiInput';
 import type { Route } from './router';
 import { routeHref } from './router';
 import { getMidi } from '../../midi';
 import { canConnect, canReconnect, midiStatus } from './status';
 
-type Props = { route: Route; midi: MidiSnapshot; lastSongId?: string };
+type Props = { route: Route; midi: MidiSnapshot; link: LinkState; lastSongId?: string };
 
 const NAV: { page: Route['page']; label: string }[] = [
   { page: 'library', label: 'Library' },
@@ -13,7 +14,7 @@ const NAV: { page: Route['page']; label: string }[] = [
   { page: 'settings', label: 'Settings' },
 ];
 
-export function TopBar({ route, midi, lastSongId }: Props) {
+export function TopBar({ route, midi, link, lastSongId }: Props) {
   const status = midiStatus(midi);
   const current = route.page === 'photo' ? 'library' : route.page;
   return (
@@ -40,7 +41,13 @@ export function TopBar({ route, midi, lastSongId }: Props) {
           );
         })}
       </nav>
-      <a className={`app-midi app-midi--${status.tone}`} href={routeHref({ page: 'settings' })} title={status.title ?? 'MIDI settings'} data-testid="midi-status">
+      {link.role !== 'receiver' && (
+        <a className={`app-ipad ${current === 'link' ? 'active' : ''}`} href={routeHref({ page: 'link' })} aria-current={current === 'link' ? 'page' : undefined} data-testid="ipad-link">
+          {link.role === 'host' && link.devices > 0 && <span className="app-midi-dot app-midi-dot--ok" aria-hidden />}
+          {link.role === 'host' && link.devices > 0 ? 'iPad connected' : midi.status === 'unsupported' ? 'Connect to computer' : 'Use on iPad'}
+        </a>
+      )}
+      <a className={`app-midi app-midi--${status.tone}`} href={routeHref({ page: midi.remote ? 'link' : 'settings' })} title={status.title ?? 'MIDI settings'} data-testid="midi-status">
         <span className="app-midi-dot" aria-hidden />
         <span className="app-midi-text">{status.text}</span>
       </a>

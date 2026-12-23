@@ -9,6 +9,7 @@ import { PHOTO_MODELS } from '../../photo/claude';
 import { loadPhotoSettings, savePhotoModel } from '../../photo/settings';
 import { ApiKeySettings } from '../photo/ApiKeySettings';
 import { getAudioContext } from '../practice';
+import { routeHref } from './router';
 import { canReconnect, midiStatus } from './status';
 
 const TOLERANCES: { value: number; label: string; hint: string }[] = [
@@ -276,8 +277,11 @@ export function SettingsPage() {
         <h2>Browser support</h2>
         <p>
           Use <strong>Chrome</strong>, <strong>Edge</strong> or <strong>Firefox</strong> (108 or newer) on a computer or tablet. Safari does not support
-          Web MIDI, so a piano cannot be connected there – the computer keyboard still works. The first time, the browser asks for permission to use
+          Web MIDI, so a piano cannot be plugged into it directly. The first time, the browser asks for permission to use
           MIDI devices; allow it.
+        </p>
+        <p>
+          On an iPad, or in Safari, plug the piano into a computer and choose <a href={routeHref({ page: 'link' })}>Use on iPad</a> there.
         </p>
       </section>
     </div>

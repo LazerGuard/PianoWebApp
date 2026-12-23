@@ -5,17 +5,21 @@ import type { PlayedNote, PracticeTask, Song } from './core/types';
 import { refreshTasksAfterSession } from './coach/store';
 import { saveSong } from './library/libraryStore';
 import { recoverSessions } from './matcher/session';
+import { getLink, useLink } from './link';
 import { useMidi } from './midi/useMidi';
 import { DetectBanner, useAutoDetect } from './ui/detect';
 import { nextSuppression, shouldAutoOpen, type UndoSuppression } from './ui/detect/autoOpen';
 import type { TrackerResult } from './detect/tracker';
 import { LibraryScreen } from './ui/library';
+import { LinkPage } from './ui/link/LinkPage';
 import { PhotoImportScreen } from './ui/photo/PhotoImportScreen';
 import { dismissWelcome, loadLastSongId, saveLastSongId, subscribeNotes, useSongMap, useSongs, welcomeDismissed } from './ui/app/data';
 import { PractisePage } from './ui/app/PractisePage';
 import { ProgressPage } from './ui/app/ProgressPage';
 import { carryNotes } from './ui/practice/carryOver';
 import { navigate, parseHash, routeHref, useRoute } from './ui/app/router';
+import { getAudioContext } from './ui/practice';
+import { useWakeLock } from './ui/practice/useWakeLock';
 import { SettingsPage } from './ui/app/SettingsPage';
 import { TopBar } from './ui/app/TopBar';
 import './ui/app/app.css';
@@ -40,6 +44,26 @@ export default function App() {
   useEffect(() => {
     midi.manager.setKeyboardEnabled(loadSettings().keyboardFallback ?? true);
   }, [midi.manager]);
+
+  // The link between this computer and an iPad (or back): pick it up where it was.
+  const link = useLink();
+  useEffect(() => getLink().resume(), []);
+  // A computer that sends notes to an iPad gets no mouse or keyboard input: keep it from going to sleep while it is played.
+  const sending = link.role === 'host' && link.devices > 0;
+  const keepAwake = useWakeLock();
+  useEffect(() => {
+    if (!sending) return;
+    keepAwake();
+    return subscribeNotes(keepAwake);
+  }, [sending, keepAwake]);
+  // iPads allow sound (metronome, count-in) only after a tap on the page; playing the linked piano is no tap.
+  const receiving = link.role === 'receiver';
+  useEffect(() => {
+    if (!receiving) return;
+    const unlock = () => void getAudioContext();
+    window.addEventListener('click', unlock);
+    return () => window.removeEventListener('click', unlock);
+  }, [receiving]);
 
   // Resolve the song for the Practise / Progress pages: URL, else last song, else the first song.
   const wantsSong = route.page === 'practise' || route.page === 'progress';
@@ -167,6 +191,8 @@ export default function App() {
     );
   } else if (route.page === 'settings') {
     body = <SettingsPage />;
+  } else if (route.page === 'link') {
+    body = <LinkPage code={route.code} lastSongId={lastSongId} />;
   } else if (routeSongId && !song) {
     body = (
       <div className="app-page">
@@ -206,7 +232,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar route={route} midi={midi} lastSongId={lastSongId} />
+      <TopBar route={route} midi={midi} link={link} lastSongId={lastSongId} />
       {!onPractise && (welcome || (detectOn && (route.page === 'library' || detected))) && (
         <div className="app-banners">
           {welcome && (

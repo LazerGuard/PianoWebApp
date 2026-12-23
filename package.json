@@ -16,6 +16,8 @@
     "dexie": "^4.4.7",
     "jszip": "^3.10.2",
     "opensheetmusicdisplay": "^3.0.0",
+    "peerjs": "^1.5.5",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tone": "^15.1.22"

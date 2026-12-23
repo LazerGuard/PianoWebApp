@@ -10,7 +10,9 @@
 
 /* Piano setup: a row while no piano is connected, a closed panel over the music once one is */
 .pr-midi { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; font-size: 0.9rem; }
-.pr-setup { position: relative; flex: none; margin-left: auto; }
+.pr-setup { position: relative; flex: none; }
+.pr-tools { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.pr-tools .pr-seg button { min-width: 44px; font-size: 1.25rem; line-height: 1; }
 .pr-setup summary { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.9rem; }
 .pr-setup summary::after { content: '▾'; margin-left: 6px; }
 .pr-setup-panel { position: absolute; z-index: 12; top: calc(100% + 4px); right: 0; width: min(340px, 80vw); flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 8px 30px rgba(20, 30, 60, 0.25); }
@@ -56,7 +58,7 @@
 .pr-stat.big { min-width: 68px; background: #e8eefc; border-top-color: #2f5bd3; }
 .pr-stat.big + .pr-stat.big { min-width: 106px; }
 .pr-stat.big .pr-stat-value { font-size: 36px; line-height: 1; font-weight: 700; }
-.pr-feedback { flex: 1 1 260px; min-width: 0; height: 56px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.pr-feedback { flex: 1 1 170px; min-width: 0; height: 56px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .pr-feedback .pr-hint, .pr-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-message { flex: none; margin: 0; height: 22px; font-size: 0.9rem; line-height: 22px; }
 /* One row, newest on the right: results that do not fit wrap to a hidden second row. */
@@ -95,3 +97,15 @@
   .pr-roll { height: clamp(150px, 40dvh - 130px, 300px); }
   .pr-view-roll .pr-roll { flex: 1 1 0; min-height: 150px; }
 }
+
+/* Full page: only the music, with the bar results in a slim row above it (for a tablet on the music stand) */
+.pr-screen.pr-full {
+  position: fixed; inset: 0; z-index: 40; background: #fff; gap: 6px;
+  padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+}
+.pr-full .pr-header, .pr-full .pr-midi, .pr-full .pr-controls, .pr-full .pr-stats, .pr-full .pr-setup { display: none; }
+.pr-full .pr-count { top: 4px; left: 55%; bottom: auto; width: 60px; height: 60px; font-size: 42px; }
+.pr-full .pr-live { flex: none; flex-wrap: nowrap; }
+.pr-full .pr-feedback { flex: 1 1 0; }
+.pr-full .pr-sheet { flex: 1 1 0; min-height: 0; max-height: none; }
+.pr-full.pr-view-roll .pr-roll { flex: 1 1 0; height: auto; min-height: 0; }

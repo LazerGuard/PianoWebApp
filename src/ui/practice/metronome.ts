@@ -5,7 +5,8 @@ let sharedCtx: AudioContext | undefined;
 export function getAudioContext(): AudioContext | undefined {
   if (typeof AudioContext === 'undefined') return undefined;
   sharedCtx ??= new AudioContext();
-  if (sharedCtx.state === 'suspended') void sharedCtx.resume();
+  // iPads also have an 'interrupted' state, after the screen was locked
+  if (sharedCtx.state !== 'running' && sharedCtx.state !== 'closed') void sharedCtx.resume();
   return sharedCtx;
 }
 
