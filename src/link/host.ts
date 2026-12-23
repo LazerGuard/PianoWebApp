@@ -15,6 +15,8 @@ export type HostState = {
 
 /** The device pings every 2 s: this much silence means it is gone (locked, or out of Wi-Fi). */
 const SILENT_MS = 10_000;
+/** With a device listening, a silent piano is opened anew this often (see MidiManager.renewIfQuiet). */
+const RENEW_MS = 120_000;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
 
@@ -62,11 +64,14 @@ export class LinkHost {
       const now = performance.now();
       for (const [c, heard] of [...this.devices]) if (now - heard > SILENT_MS) this.drop(c);
     }, 2000);
+    const renew = setInterval(() => {
+      if (this.devices.size) void midi.renewIfQuiet();
+    }, RENEW_MS);
     const wake = () => {
       if (this.phase === 'retrying') this.retry(0);
     };
     window.addEventListener('online', wake);
-    this.cleanup.push(() => clearInterval(timer), () => window.removeEventListener('online', wake));
+    this.cleanup.push(() => clearInterval(timer), () => clearInterval(renew), () => window.removeEventListener('online', wake));
     void this.open();
   }
 
@@ -166,6 +171,8 @@ export class LinkHost {
       this.syncs.set(c, new SyncSession((m) => void c.send(m), this.onSync));
       void c.send(this.hello());
       this.emit();
+      // Somebody is sitting down at the piano, or reloaded because nothing happened.
+      void this.midi.renewIfQuiet();
     });
     c.on('data', (x) => {
       if (this.syncs.get(c)?.receive(x)) {
@@ -175,6 +182,10 @@ export class LinkHost {
       const m = parseReceiverMessage(x);
       if (!m || !this.devices.has(c)) return;
       this.devices.set(c, performance.now());
+      if (m.t === 'reconnect') {
+        void this.midi.reconnect();
+        return;
+      }
       void c.send({ t: 'pong', id: m.id, at: performance.now() } satisfies HostMessage);
     });
     c.on('close', () => this.drop(c));

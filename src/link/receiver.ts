@@ -59,6 +59,11 @@ export class LinkReceiver {
     this.midi.setRemote(undefined);
   }
 
+  /** Have the computer open the piano anew. */
+  reconnectPiano() {
+    void this.conn?.send({ t: 'reconnect' } satisfies ReceiverMessage);
+  }
+
   sync() {
     this.syncSession?.start();
   }
@@ -150,6 +155,8 @@ export class LinkReceiver {
         this.lastHeard = performance.now();
         this.midi.setRemote({ state: 'connected', pianoConnected: false });
         for (let i = 0; i < 6; i++) setTimeout(() => current() && this.ping(), i * 60);
+        // The computer may be busy loading: measure on until there is a quick round trip.
+        for (let i = 1; i <= 25; i++) setTimeout(() => current() && !this.clock.settled && this.ping(), 400 + i * 400);
         this.heartbeat = setInterval(() => {
           if (performance.now() - this.lastHeard > SILENT_MS) this.fail('lost');
           else this.ping();
@@ -165,7 +172,7 @@ export class LinkReceiver {
   private ping() {
     const id = this.nextPing++;
     this.pings.set(id, performance.now());
-    if (this.pings.size > 20) this.pings.delete(this.pings.keys().next().value!);
+    if (this.pings.size > 40) this.pings.delete(this.pings.keys().next().value!);
     void this.conn?.send({ t: 'ping', id } satisfies ReceiverMessage);
   }
 

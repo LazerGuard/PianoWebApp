@@ -5,3 +5,5 @@
 .link-code-input { width: 9.5em; font-size: 1.3rem !important; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
 .link-code-input::placeholder { color: #9aa4b2; }
 .link-join { align-self: flex-end; min-height: 44px; }
+.link-check { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 12px 0; }
+.link-check .app-btn { min-height: 44px; }

@@ -1,6 +1,7 @@
 // The app-wide link between the computer with the piano and another device (an iPad on the music stand).
 // Each device remembers its side, so after pairing once both sides find each other again by themselves.
 import { useSyncExternalStore } from 'react';
+import { getActiveTab } from '../core/activeTab';
 import { getMidi } from '../midi/midiInput';
 import type { SyncState } from '../sync/session';
 import { LinkHost, type HostState } from './host';
@@ -13,7 +14,7 @@ export type { ReceiverProblem, ReceiverState } from './receiver';
 
 export type LinkState =
   | { role: 'none' }
-  | ({ role: 'host'; code: string } & HostState)
+  | ({ role: 'host'; code: string; /** Another tab of this browser has the link. */ elsewhere?: boolean } & HostState)
   | ({ role: 'receiver'; code: string } & ReceiverState);
 
 const KEY = 'piano-practice-link';
@@ -53,6 +54,10 @@ class LinkManager {
     this.syncState = s;
     for (const fn of [...this.listeners]) fn();
   };
+  /** iPad side: the computer opens its connection to the piano anew. */
+  reconnectPiano() {
+    if (this.active instanceof LinkReceiver) this.active.reconnectPiano();
+  }
   /** Bring this device and the linked one up to date with each other. */
   sync() {
     this.active?.sync();
@@ -64,6 +69,16 @@ class LinkManager {
   resume() {
     if (this.started) return;
     this.started = true;
+    getActiveTab().onChange((owns) => {
+      const s = this.state;
+      if (s.role !== 'host') return;
+      if (owns) this.share();
+      else {
+        this.active?.stop();
+        this.active = undefined;
+        this.set({ role: 'host', code: s.code, phase: 'retrying', devices: 0, elsewhere: true });
+      }
+    });
     const s = load();
     if (s.role === 'host') this.share();
     else if (s.role === 'receiver' && s.joinCode) this.join(s.joinCode);
