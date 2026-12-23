@@ -229,7 +229,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     } else if (e.type === 'noteoff') {
       pressedRef.current.delete(e.pitch);
       run?.recorder.addNoteOff(e.pitch, e.ms);
-      setWrongNotes((ws) => (ws.some((w) => w.held && w.pitch === e.pitch) ? ws.map((w) => (w.pitch === e.pitch ? { ...w, held: false } : w)) : ws));
+      setWrongNotes((ws) => (ws.some((w) => w.offMs === undefined && w.pitch === e.pitch) ? ws.map((w) => (w.offMs === undefined && w.pitch === e.pitch ? { ...w, offMs: performance.now() } : w)) : ws));
     } else if (e.type === 'pedal') {
       run?.recorder.addPedal({ ms: e.ms, down: e.down });
     }
@@ -259,8 +259,10 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
       setPass(state.pass);
       setColourEpoch((x) => x + 1);
     }
-    if (records.length) {
+    const others = state.otherPlayed.filter((id) => !statusRef.current[id]);
+    if (records.length || others.length) {
       const next = { ...statusRef.current };
+      for (const id of others) next[id] = 'correct';
       for (const r of records) if (r.scoreNoteId) next[r.scoreNoteId] = r.result;
       statusRef.current = next;
       setNoteStatus(next);
@@ -269,7 +271,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
         const key = r.result === 'wrong' || r.result === 'extra' ? played[r.playedIndex ?? -1] : undefined;
         if (!key) return [];
         const beat = song.notes.find((n) => n.id === r.scoreNoteId)?.onsetBeats ?? state.beat;
-        return [{ id: r.playedIndex!, pitch: key.pitch, beat, held: pressedRef.current.has(key.pitch) }];
+        return [{ id: r.playedIndex!, pitch: key.pitch, beat, offMs: pressedRef.current.has(key.pitch) ? undefined : performance.now() }];
       });
       if (slips.length) setWrongNotes((ws) => [...ws.filter((w) => !slips.some((s) => s.pitch === w.pitch && Math.abs(s.beat - w.beat) < 0.05)), ...slips]);
       setCounts((c) => {

@@ -3,8 +3,11 @@ import type { GraphicalNote, VexFlowGraphicalNote } from 'opensheetmusicdisplay'
 import type { Hand, MatchResultKind, ScoreNote, Song } from '../../core/types';
 import { STATUS_COLOURS } from './rollLayout';
 
-/** A wrong key: which, where in the music, and whether it is still down. */
-export type PlayedMark = { id: number; pitch: number; beat: number; held: boolean };
+/** A wrong key: which, where in the music, and when it was let go (performance.now(); not set while it is down). */
+export type PlayedMark = { id: number; pitch: number; beat: number; offMs?: number };
+
+/** After a wrong key is let go, its red note fades out in this time. */
+export const FADE_MS = 1000;
 
 const NS = 'http://www.w3.org/2000/svg';
 const SPACE = 10; // between two staff lines, in the units of the drawing
@@ -73,8 +76,19 @@ const isFlatKey = (song: Song) => /^[A-G]b|^F( |$)|^(D|G|C) minor/.test(song.key
 
 /** Draws the keys that were played by mistake as red notes with their name, beside the note they were played for. */
 export function drawPlayed(host: Element, song: Song, byNote: ReadonlyMap<string, GraphicalNote[]>, marks: readonly PlayedMark[]) {
-  host.querySelectorAll('[data-played]').forEach((e) => e.remove());
+  const drawn = new Map([...host.querySelectorAll<SVGElement>('[data-played]')].map((e) => [Number(e.dataset.played), e]));
+  const fade = (e: SVGElement, offMs: number) => {
+    if (!e.classList.contains('pr-fading')) e.style.animationDelay = `${Math.min(0, offMs - performance.now())}ms`;
+    e.classList.add('pr-fading');
+  };
+  for (const [id, e] of drawn) if (!marks.some((m) => m.id === id)) e.remove();
   for (const m of marks) {
+    const old = drawn.get(m.id);
+    if (old) {
+      if (m.offMs !== undefined) fade(old, m.offMs);
+      continue;
+    }
+    if (m.offMs !== undefined && performance.now() - m.offMs > FADE_MS) continue;
     try {
       const nearest = (hand?: Hand): { n: ScoreNote; g: GraphicalNote } | undefined => {
         let best: ScoreNote | undefined;
@@ -103,14 +117,14 @@ export function drawPlayed(host: Element, song: Song, byNote: ReadonlyMap<string
       const ab = atHead.getBBox();
       const x = ab.x + ab.width * 1.5 + 4;
       const colour = STATUS_COLOURS.wrong;
-      const out = el('g', { 'data-played': m.id, opacity: m.held ? 1 : 0.75 });
+      const out = el('g', { 'data-played': m.id, style: `--fade:${FADE_MS}ms` });
       const ledger = (ly: number) => out.appendChild(el('path', { d: `M${x - 10} ${ly}H${x + 10}`, style: `stroke:${colour};stroke-width:1.2` }));
       for (let ly = top - SPACE; ly >= y - 1; ly -= SPACE) ledger(ly);
       for (let ly = bottom + SPACE; ly <= y + 1; ly += SPACE) ledger(ly);
       out.appendChild(el('ellipse', { cx: x, cy: y, rx: 6.4, ry: 4.6, transform: `rotate(-20 ${x} ${y})`, style: `fill:${colour};stroke:none` }));
-      // the name on the side away from the written note, so both can be read
-      const above = m.pitch >= at.n.pitch;
-      out.appendChild(el('text', { x, y: above ? y - 9 : y + 17, 'text-anchor': 'middle', style: `fill:${colour};stroke:#fff;stroke-width:3;paint-order:stroke;font:700 12px system-ui,sans-serif` }, name));
+      // names stand to the right, so those of a whole chord can be read
+      out.appendChild(el('text', { x: x + 11, y: y + 4, style: `fill:${colour};stroke:#fff;stroke-width:3;paint-order:stroke;font:700 11px system-ui,sans-serif` }, name));
+      if (m.offMs !== undefined) fade(out, m.offMs);
       svg.appendChild(out);
     } catch {
       // not drawn: the crossed-out note still shows the slip

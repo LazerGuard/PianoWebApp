@@ -231,6 +231,9 @@ describe('one hand asked, two hands played', () => {
     const t = setup();
     toRightHand(t);
     t.perform({ ...t.view().step, hands: 'both' });
+    // the left hand is seen to be heard
+    const left = song.notes.filter((n) => n.hand === 'L' && n.measure <= 4).map((n) => t.view().noteStatus[n.id]);
+    expect(left).toEqual(['correct', 'correct', 'correct', 'correct']);
     expect(t.view().last).toMatchObject({ outcome: { grade: 'clean', notes: 1 }, step: { hands: 'R' } });
     expect(t.sessions[0].matches.every((m) => m.result === 'correct')).toBe(true);
     t.wait(600);
@@ -243,9 +246,9 @@ describe('one hand asked, two hands played', () => {
     t.press(60);
     t.press(48);
     t.press(49);
-    expect(t.view().wrongNotes).toMatchObject([{ pitch: 49, beat: 1, held: true }]);
+    expect(t.view().wrongNotes).toEqual([{ id: 1, pitch: 49, beat: 1 }]);
     t.runner.input({ type: 'noteoff', pitch: 49, ms: performance.now(), rawMs: performance.now(), source: 'midi' });
-    expect(t.view().wrongNotes).toMatchObject([{ pitch: 49, held: false }]);
+    expect(t.view().wrongNotes).toMatchObject([{ pitch: 49, offMs: expect.any(Number) }]);
   });
 
   it('accepts the other hand first, before the hand being practised begins', () => {

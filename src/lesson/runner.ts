@@ -16,7 +16,7 @@ import type { LessonCommand, LessonSave, LessonStep, Outcome, Phrase, SectionSta
 export type LessonPhase = 'speaking' | 'listening' | 'ready' | 'countin' | 'playing' | 'ended';
 
 /** A wrong key, for showing what was played. `beat`: where in the music. */
-export type WrongNote = { id: number; pitch: number; beat: number; /** The key is still down. */ held: boolean };
+export type WrongNote = { id: number; pitch: number; beat: number; /** When the key was let go; not set while it is down. */ offMs?: number };
 
 export type LessonView = {
   phase: LessonPhase;
@@ -192,7 +192,8 @@ export class LessonRunner {
     if (this.stopped) return;
     if (e.type === 'noteoff') {
       this.attempt?.recorder.addNoteOff(e.pitch, e.ms);
-      if (this.view.wrongNotes.some((w) => w.held && w.pitch === e.pitch)) this.set({ wrongNotes: this.view.wrongNotes.map((w) => (w.pitch === e.pitch ? { ...w, held: false } : w)) });
+      const letGo = (w: WrongNote) => w.pitch === e.pitch && w.offMs === undefined;
+      if (this.view.wrongNotes.some(letGo)) this.set({ wrongNotes: this.view.wrongNotes.map((w) => (letGo(w) ? { ...w, offMs: this.deps.now() } : w)) });
     }
     if (e.type === 'pedal') this.attempt?.recorder.addPedal({ ms: e.ms, down: e.down });
     if (e.type !== 'noteon') return;
@@ -357,7 +358,7 @@ export class LessonRunner {
       const beat = this.song.notes.find((n) => n.id === miss.scoreNoteId)?.onsetBeats ?? a.matcher.positionAt(played.onMs);
       // the same slip again takes the place of the old mark
       const others = this.view.wrongNotes.filter((w) => w.pitch !== played.pitch || Math.abs(w.beat - beat) > 0.05);
-      this.view = { ...this.view, wrongNotes: [...others, { id: ++this.wrongId, pitch: played.pitch, beat, held: true }] };
+      this.view = { ...this.view, wrongNotes: [...others, { id: ++this.wrongId, pitch: played.pitch, beat }] };
     }
 
     const again = mine.some((r) => (r.pass ?? 0) > 0) && !a.records.slice(0, -mine.length).some((r) => (r.pass ?? 0) > 0);
@@ -376,9 +377,11 @@ export class LessonRunner {
 
   private paint(records: MatchRecord[], wipe: boolean, patch: Partial<LessonView>) {
     let status = this.view.noteStatus;
-    if (wipe || records.some((r) => r.scoreNoteId)) {
+    const others = (this.attempt?.matcher.state.otherPlayed ?? []).filter((id) => wipe || !status[id]);
+    if (wipe || others.length || records.some((r) => r.scoreNoteId)) {
       const next: Record<string, MatchResultKind> = wipe ? {} : { ...status };
       for (const r of records) if (r.scoreNoteId) next[r.scoreNoteId] = r.result;
+      for (const id of others) next[id] = 'correct';
       status = next;
     }
     this.set({ ...patch, ...(wipe ? { wrongNotes: [] } : {}), noteStatus: status, epoch: this.view.epoch + (wipe ? 1 : 0) });

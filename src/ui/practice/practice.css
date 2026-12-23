@@ -82,6 +82,8 @@
 /* Music */
 .pr-sheet { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 120px; max-height: 55vh; overflow: auto; position: relative; }
 .pr-sheet-host { width: 100%; }
+.pr-fading { animation: pr-fade var(--fade, 1s) ease-in forwards; }
+@keyframes pr-fade { to { opacity: 0; } }
 .pr-note { margin: 0; padding: 12px; color: #5d6677; }
 .pr-error { color: #b91c1c; }
 .pr-roll { flex: none; width: 100%; height: 260px; border-radius: 8px; overflow: hidden; background: #111827; }
