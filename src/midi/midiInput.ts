@@ -70,6 +70,7 @@ export class MidiManager {
   readonly bus = new InputBus();
   private access?: MIDIAccess;
   private attached?: MIDIInput;
+  private held = new Set<number>(); // pitches sounding on the attached port
   private snapshot: MidiSnapshot;
   private stateListeners = new Set<() => void>();
   private detachKeyboard?: () => void;
@@ -226,7 +227,10 @@ export class MidiManager {
       if (!e.data) return;
       const raw = e.timeStamp > 0 ? e.timeStamp : performance.now();
       const ev = parseMidiMessage(e.data, raw, this.snapshot.latencyMs);
-      if (ev) this.bus.emit(ev);
+      if (!ev) return;
+      if (ev.type === 'noteon') this.held.add(ev.note.pitch);
+      else if (ev.type === 'noteoff') this.held.delete(ev.pitch);
+      this.bus.emit(ev);
     };
     // Opening is implicit when setting onmidimessage, but be explicit (Firefox, and ports that were closed by a sleep).
     try {
@@ -241,6 +245,11 @@ export class MidiManager {
   private detach() {
     if (this.attached) this.attached.onmidimessage = null;
     this.attached = undefined;
+    // The port can no longer send its note-offs: release whatever is still down.
+    const rawMs = performance.now();
+    const pitches = [...this.held];
+    this.held.clear();
+    for (const pitch of pitches) this.bus.emit({ type: 'noteoff', pitch, ms: rawMs - this.snapshot.latencyMs, rawMs, source: 'midi' });
   }
 
   /** Choose an input by id (persisted). Pass undefined to disconnect. */
@@ -265,6 +274,7 @@ export class MidiManager {
     } else if (!on && this.detachKeyboard) {
       this.detachKeyboard();
       this.detachKeyboard = undefined;
+      this.set({ keyboardOctave: 0 }); // the next attach starts at octave 0 again
     }
     this.set({ keyboardEnabled: on });
   }

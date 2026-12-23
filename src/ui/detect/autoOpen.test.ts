@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DetectCandidate, TrackerResult } from '../../detect/tracker';
-import { AUTO_OPEN_CONFIDENCE, shouldAutoOpen } from './autoOpen';
+import { AUTO_OPEN_CONFIDENCE, nextSuppression, shouldAutoOpen, UNDO_QUIET_MS } from './autoOpen';
 
 const r = (over: Partial<TrackerResult> = {}): TrackerResult => ({
   status: 'tracking', songId: 'a', hands: 'both', measure: 5, eventIndex: 1, beat: 1, confidence: 0.95, candidates: [], ...over,
@@ -30,11 +30,31 @@ describe('shouldAutoOpen', () => {
     expect(shouldAutoOpen(r(), [r()], { ...on, enabled: false })).toBeUndefined();
     expect(shouldAutoOpen(r(), [r()], { ...on, enabled: undefined })).toBeDefined();
   });
-  it('only from library and progress pages', () => {
+  it('only from the library, progress and practise pages', () => {
     expect(shouldAutoOpen(r(), [r()], { page: 'progress' })).toBeDefined();
-    for (const page of ['settings', 'photo', 'practise']) expect(shouldAutoOpen(r(), [r()], { page })).toBeUndefined();
+    for (const page of ['settings', 'photo']) expect(shouldAutoOpen(r(), [r()], { page })).toBeUndefined();
   });
   it('needs tracking status', () => {
     expect(shouldAutoOpen(r({ status: 'listening' }), [r()], on)).toBeUndefined();
+  });
+});
+
+describe('after Undo', () => {
+  const s = { songId: 'a', page: 'library', lastNoteMs: 1000 };
+
+  it('does not reopen that song, but still opens others', () => {
+    expect(shouldAutoOpen(r(), [r()], { ...on, suppressedSongId: 'a' })).toBeUndefined();
+    expect(shouldAutoOpen(r({ songId: 'b' }), [r({ songId: 'b' })], { ...on, suppressedSongId: 'a' })).toBeDefined();
+  });
+  it('holds while notes keep coming and lapses after 10 s of quiet', () => {
+    let cur: ReturnType<typeof nextSuppression> = s;
+    for (let ms = 9000; ms <= 41000; ms += 8000) cur = nextSuppression(cur, { noteMs: ms });
+    expect(cur).toMatchObject({ songId: 'a', lastNoteMs: 41000 });
+    expect(nextSuppression(cur, { noteMs: 41000 + UNDO_QUIET_MS })).toBeUndefined();
+  });
+  it('lapses on moving to another page', () => {
+    expect(nextSuppression(s, { page: 'library' })).toBe(s);
+    expect(nextSuppression(s, { page: 'progress' })).toBeUndefined();
+    expect(nextSuppression(undefined, { page: 'library' })).toBeUndefined();
   });
 });

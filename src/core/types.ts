@@ -57,6 +57,7 @@ export type MatchRecord = {
   playedIndex?: number; // index into Session.played
   result: MatchResultKind;
   timingMs?: number; // played minus due; negative = early
+  pass?: number; // 0-based repeat of the practised range (wait / play-along); absent in follow sessions and older data
 };
 
 export type SessionSettings = {

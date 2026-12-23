@@ -13,6 +13,11 @@ on your computer.
   three matching chords there, so a wrong or extra note never makes it jump. Rhythm is judged against your own tempo, so slow or free playing is fine. A session
   starts with the first note and is saved after 20 seconds of silence, so the coach and the progress views
   pick it up.
+- **Hands on the keys** – *Wait* and *Play-along* start when you play the opening notes (Play-along then counts in
+  on screen), repeat the loop, and save after a silence; after a pause in a *Wait* loop, playing its opening again
+  starts it over. Each clean repeat counts towards a coach task, and finishing a task loads the next one. *Speed up*
+  raises the tempo by 5 % after each clean repeat. In Follow mode, a hand that is not playing is not marked as missed,
+  and after a short pause you can simply start another piece from your library.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) and piano roll.
@@ -33,7 +38,7 @@ on your computer.
 2. Connect the digital piano with a USB cable and switch it on. Allow MIDI access when the browser asks.
    The piano is picked up automatically and remembered (Settings lets you choose another input).
 3. Pick a song in the **Library**, press **Practise** and start playing (Follow mode). For *Wait* or
-   *Play-along*, choose the mode and press **Start**.
+   *Play-along*, choose the mode and play the first notes (or press **Start**).
 4. Once, run **Settings → Latency → Measure latency** and tap along with the clicks.
 
 ### Computer keyboard fallback

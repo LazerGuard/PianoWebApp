@@ -994,19 +994,7 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     return publish();
   };
 
-  const records = (): MatchRecord[] => {
-    const out: { ms: number; r: MatchRecord }[] = [];
-    for (const p of finals) {
-      for (const x of p.notes) {
-        const r: MatchRecord = { scoreNoteId: x.scoreNoteId, result: x.result };
-        if (x.playedIndex !== undefined) r.playedIndex = x.playedIndex;
-        if (x.timingMs !== undefined) r.timingMs = x.timingMs;
-        out.push({ ms: p.endMs, r });
-      }
-      for (const e of p.extras) out.push({ ms: p.endMs, r: { playedIndex: e, result: 'extra' } });
-    }
-    return out.map((x) => x.r);
-  };
+  const records = () => recordsOf(finals);
 
   const jumps = (): SessionJump[] => {
     const out: SessionJump[] = [];
@@ -1079,6 +1067,61 @@ function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const h = s.length >> 1;
   return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+}
+
+/** Match records of bar passes, for Session.matches. */
+export function recordsOf(passes: BarPass[]): MatchRecord[] {
+  const out: MatchRecord[] = [];
+  for (const p of passes) {
+    for (const x of p.notes) {
+      const r: MatchRecord = { scoreNoteId: x.scoreNoteId, result: x.result };
+      if (x.playedIndex !== undefined) r.playedIndex = x.playedIndex;
+      if (x.timingMs !== undefined) r.timingMs = x.timingMs;
+      out.push(r);
+    }
+    for (const e of p.extras) out.push({ playedIndex: e, result: 'extra' });
+  }
+  return out;
+}
+
+/** This many bars in a row without one right note of a hand: the player practises the other hand alone. */
+export const HAND_ABSENT_BARS = 2;
+
+/**
+ * "Both hands" without telling the app when only one hand plays: where one hand is entirely absent for
+ * HAND_ABSENT_BARS bars in a row while the other one is played, its notes are not expected (instead of
+ * missed). A few dropped notes, or one bar without a hand, still count as misses.
+ */
+export function withoutAbsentHand(passes: BarPass[], handOf: (scoreNoteId: string) => 'L' | 'R' | undefined): { passes: BarPass[]; hands: HandsSetting } {
+  const isHit = (n: FollowNoteResult) => n.result === 'correct' || n.result === 'early' || n.result === 'late';
+  const out = [...passes];
+  const alone = new Set<number>(); // passes scored for one hand
+  const played = new Set<'L' | 'R'>();
+  for (const hand of ['L', 'R'] as const) {
+    let run: number[] = [];
+    const flush = () => {
+      if (run.length >= HAND_ABSENT_BARS) {
+        for (const i of run) {
+          const p = out[i];
+          const notes = p.notes.filter((n) => handOf(n.scoreNoteId) !== hand);
+          const stray = p.notes.filter((n) => handOf(n.scoreNoteId) === hand && n.playedIndex !== undefined).map((n) => n.playedIndex!);
+          out[i] = { ...p, notes, extras: [...p.extras, ...stray], expected: notes.length };
+          alone.add(i);
+        }
+      }
+      run = [];
+    };
+    passes.forEach((p, i) => {
+      const mine = p.notes.filter((n) => handOf(n.scoreNoteId) === hand);
+      const other = p.notes.filter((n) => handOf(n.scoreNoteId) !== hand);
+      if (!mine.length) return; // nothing to play for this hand: says nothing
+      if (!mine.some(isHit) && other.filter(isHit).length * 2 >= other.length && other.length) run.push(i);
+      else flush();
+    });
+    flush();
+  }
+  out.forEach((p) => p.notes.forEach((n) => { const h = handOf(n.scoreNoteId); if (h) played.add(h); }));
+  return { passes: out, hands: alone.size && played.size === 1 ? [...played][0] : 'both' };
 }
 
 /** Hits / expected over passes, and the matcher-style accuracy (hits / (hits + wrong + missed + extra)). */

@@ -1,6 +1,6 @@
 // Notation view: renders song.musicXml with OpenSheetMusicDisplay, moves the cursor and colours judged notes.
 import { useEffect, useRef, useState } from 'react';
-import type { GraphicalNote, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
+import type { GraphicalNote, OpenSheetMusicDisplay, VexFlowGraphicalNote } from 'opensheetmusicdisplay';
 import type { MatchResultKind, Song } from '../../core/types';
 import { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
 import { STATUS_COLOURS } from './rollLayout';
@@ -15,11 +15,13 @@ export type SheetMusicViewProps = {
   zoom?: number;
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, zoom = 0.85 }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, zoom = 1.05 }: SheetMusicViewProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
   const mapRef = useRef<OsmdMap | null>(null);
   const stepRef = useRef(0);
+  const systemRef = useRef(''); // the system the sheet was last scrolled to
   const colouredRef = useRef(new Map<string, string>());
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'none'>(song.musicXml ? 'loading' : 'none');
   const [error, setError] = useState<string>();
@@ -48,7 +50,8 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
           drawComposer: false,
           drawCredits: false,
           drawPartNames: false,
-          followCursor: true,
+          followCursor: false, // OSMD would scroll the whole page; we scroll our own container
+          cursorsOptions: [{ type: 0, color: '#2563eb', alpha: 0.4, follow: false }],
         });
         await osmd.load(song.musicXml!);
         if (cancelled) return;
@@ -111,13 +114,36 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
       stepRef.current++;
     }
     cursor.update();
+    // Scroll only when the cursor moved to another system (or the notation was laid out again).
+    const system = `${renderGen}:${cursor.cursorElement?.style.top}`;
+    if (system === systemRef.current) return;
+    const relaid = !systemRef.current.startsWith(`${renderGen}:`);
+    systemRef.current = system;
+    scrollToSystem(boxRef.current, cursor.cursorElement, !relaid);
   }, [cursorBeat, renderGen]);
+
+  // Keep the cursor in view when the sheet's own height changes (window resized, a banner appeared).
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    let height = box.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (box.clientHeight === height) return;
+      height = box.clientHeight;
+      scrollToSystem(box, osmdRef.current?.cursor?.cursorElement, false);
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
 
   // Clear colours on a new pass / session.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    for (const id of colouredRef.current.keys()) for (const g of map.byNote.get(id) ?? []) paint(g, '#000000');
+    for (const id of colouredRef.current.keys()) for (const g of map.byNote.get(id) ?? []) {
+      paint(g, '#000000');
+      cross(g, false);
+    }
     colouredRef.current.clear();
   }, [colourEpoch, renderGen]);
 
@@ -130,13 +156,16 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, colourEpoch = 0, 
       if (colouredRef.current.get(id) === colour) continue;
       const gs = map.byNote.get(id);
       if (!gs) continue;
-      for (const g of gs) paint(g, colour);
+      for (const g of gs) {
+        paint(g, colour);
+        cross(g, kind === 'wrong' || kind === 'missed');
+      }
       colouredRef.current.set(id, colour);
     }
   }, [noteStatus, renderGen, colourEpoch]);
 
   return (
-    <div className="pr-sheet">
+    <div className="pr-sheet" ref={boxRef}>
       {status === 'none' && <p className="pr-note">No notation available for this song: use the piano roll.</p>}
       {status === 'loading' && <p className="pr-note">Loading notation…</p>}
       {status === 'error' && <p className="pr-note pr-error">Could not display the notation ({error}). The piano roll still works.</p>}
@@ -150,5 +179,42 @@ function paint(g: GraphicalNote, colour: string) {
     g.setColor(colour, { applyToNoteheads: true, applyToStem: true, applyToFlag: true, applyToModifiers: true, applyToLedgerLines: false, applyToBeams: false });
   } catch {
     // canvas backend or note not drawn: ignore
+  }
+}
+
+/** Scroll the sheet (never the page) so the cursor's system sits about a third of the way down. */
+function scrollToSystem(box: HTMLElement | null, cursorEl: HTMLElement | null | undefined, smooth: boolean) {
+  if (!box || !cursorEl) return;
+  const c = cursorEl.getBoundingClientRect();
+  if (!c.height) return;
+  const top = box.scrollTop + c.top - box.getBoundingClientRect().top - Math.max(0, box.clientHeight - c.height) / 3;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  box.scrollTo?.({ top: Math.max(0, top), behavior: smooth && !reduced ? 'smooth' : 'auto' });
+}
+
+/** Cross out a wrong or missed note, so it does not rely on colour alone. */
+function cross(g: GraphicalNote, on: boolean) {
+  try {
+    const v = g as VexFlowGraphicalNote;
+    const heads = v.getNoteheadSVGs?.() ?? [];
+    const head = (heads[v.vfnoteIndex ?? 0] ?? heads[0]) as unknown as SVGGraphicsElement | undefined;
+    const parent = head?.parentElement;
+    if (!head || !parent) return;
+    const id = `x${v.vfnoteIndex ?? 0}`;
+    const old = parent.querySelector(`:scope > [data-cross="${id}"]`);
+    if (!on || old) {
+      if (!on) old?.remove();
+      return;
+    }
+    const b = head.getBBox();
+    const m = 3;
+    const [x1, y1, x2, y2] = [b.x - m, b.y - m, b.x + b.width + m, b.y + b.height + m];
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', `M${x1} ${y1}L${x2} ${y2}M${x1} ${y2}L${x2} ${y1}`);
+    path.setAttribute('data-cross', id);
+    path.style.cssText = `stroke:${STATUS_COLOURS.wrong};stroke-width:2;fill:none`;
+    parent.appendChild(path);
+  } catch {
+    // note not drawn: ignore
   }
 }

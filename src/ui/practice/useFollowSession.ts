@@ -3,9 +3,13 @@
 // SESSION_END_MS of silence (or when the song, the hands or the mode change, or the screen closes).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HandsSetting, MatchResultKind, Session, Song } from '../../core/types';
-import { createFollower, followTotals, SESSION_END_MS, type BarPass, type Follower, type FollowPosition } from '../../matcher/follow';
+import { createFollower, followTotals, recordsOf, SESSION_END_MS, withoutAbsentHand, type BarPass, type Follower, type FollowPosition } from '../../matcher/follow';
 import { createSessionRecorder, saveSession, type SessionRecorder } from '../../matcher/session';
 import type { InputEvent } from '../../midi/events';
+import { carriedAwaySince } from './carryOver';
+
+/** After the last chord of the piece there is nothing to wait for: save sooner. */
+const PIECE_END_MS = 4000;
 
 type Live = { follower: Follower; recorder: SessionRecorder };
 
@@ -20,6 +24,8 @@ export type FollowSession = {
   colourEpoch: number;
   position?: FollowPosition;
   totals: ReturnType<typeof followTotals>;
+  /** The hand(s) being scored: one hand when the other one is not playing at all. */
+  scoredHands: HandsSetting;
   /** A session is being recorded. */
   active: boolean;
   clearMarks(): void;
@@ -48,19 +54,29 @@ export function useFollowSession(
     onErrorRef.current = onError;
   });
 
+  const handOf = useMemo(() => {
+    const m = new Map(song.notes.map((n) => [n.id, n.hand]));
+    return (id: string) => m.get(id);
+  }, [song]);
+
   const end = useCallback(async () => {
     const live = liveRef.current;
     if (!live) return;
     liveRef.current = null;
     setActive(false);
     const st = live.follower.finish();
-    const finals = st.passes.filter((p) => p.final);
-    setHistory((h) => [...h, ...finals]);
+    // what was played since another song was recognised belongs to that song
+    const cut = carriedAwaySince(song.id) ?? Infinity;
+    const all = st.passes.filter((p) => p.final && p.startMs < cut);
+    setHistory((h) => [...h, ...all]);
     setCurrent([]);
-    const records = live.follower.records();
+    const { passes: finals, hands: played } = hands === 'both' ? withoutAbsentHand(all, handOf) : { passes: all, hands };
+    const records = recordsOf(finals);
     if (!records.length) return; // nothing was scored (e.g. a few stray notes)
     const session = live.recorder.finish();
     session.matches = records;
+    session.settings.hands = played;
+    session.played = session.played.filter((n) => n.onMs < cut);
     const jumps = live.follower.jumps();
     if (jumps.length) session.jumps = jumps;
     const bpm = live.follower.tempoBpm();
@@ -73,7 +89,7 @@ export function useFollowSession(
     } catch (err) {
       onErrorRef.current(`Could not save the session: ${(err as Error)?.message ?? err}`);
     }
-  }, [song]);
+  }, [song, hands, handOf]);
   const endRef = useRef(end);
   useEffect(() => {
     endRef.current = end;
@@ -113,7 +129,8 @@ export function useFollowSession(
       const before = live.follower.state.version;
       const st = live.follower.tick(now);
       if (st.version !== before) setCurrent(st.passes);
-      if (now - lastNoteAt.current >= SESSION_END_MS) void endRef.current();
+      const atEnd = st.position !== undefined && st.position.nextBeat === undefined;
+      if (now - lastNoteAt.current >= (atEnd ? PIECE_END_MS : SESSION_END_MS)) void endRef.current();
     }, 250);
     return () => clearInterval(id);
   }, [active]);
@@ -121,7 +138,10 @@ export function useFollowSession(
   // Save when the song or the hands change, follow mode is switched off, or the screen closes.
   useEffect(() => () => void endRef.current(), [song, hands, enabled]);
 
-  const passes = useMemo(() => [...history, ...current].filter((p) => p.endMs > clearedAt), [history, current, clearedAt]);
+  const { passes, hands: scoredHands } = useMemo(() => {
+    const shown = [...history, ...current].filter((p) => p.endMs > clearedAt);
+    return hands === 'both' ? withoutAbsentHand(shown, handOf) : { passes: shown, hands };
+  }, [history, current, clearedAt, hands, handOf]);
 
   const noteStatus = useMemo(() => {
     const latest = new Map<number, BarPass>();
@@ -146,5 +166,5 @@ export function useFollowSession(
   const totals = useMemo(() => followTotals(passes), [passes]);
   const clearMarks = useCallback(() => setClearedAt(performance.now()), []);
 
-  return { input, passes, noteStatus, colourEpoch, position, totals, active, clearMarks, end };
+  return { input, passes, noteStatus, colourEpoch, position, totals, scoredHands, active, clearMarks, end };
 }

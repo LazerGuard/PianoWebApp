@@ -1,18 +1,21 @@
 // App shell: top bar, hash routing, global auto-detect banner, and the pages.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { loadSettings } from './core/settings';
-import type { PracticeTask, Song } from './core/types';
+import type { PlayedNote, PracticeTask, Song } from './core/types';
+import { refreshTasksAfterSession } from './coach/store';
 import { saveSong } from './library/libraryStore';
+import { recoverSessions } from './matcher/session';
 import { useMidi } from './midi/useMidi';
 import { DetectBanner, useAutoDetect } from './ui/detect';
-import { shouldAutoOpen } from './ui/detect/autoOpen';
+import { nextSuppression, shouldAutoOpen, type UndoSuppression } from './ui/detect/autoOpen';
 import type { TrackerResult } from './detect/tracker';
 import { LibraryScreen } from './ui/library';
 import { PhotoImportScreen } from './ui/photo/PhotoImportScreen';
 import { dismissWelcome, loadLastSongId, saveLastSongId, subscribeNotes, useSongMap, useSongs, welcomeDismissed } from './ui/app/data';
 import { PractisePage } from './ui/app/PractisePage';
 import { ProgressPage } from './ui/app/ProgressPage';
-import { navigate, routeHref, useRoute } from './ui/app/router';
+import { carryNotes } from './ui/practice/carryOver';
+import { navigate, parseHash, routeHref, useRoute } from './ui/app/router';
 import { SettingsPage } from './ui/app/SettingsPage';
 import { TopBar } from './ui/app/TopBar';
 import './ui/app/app.css';
@@ -25,6 +28,13 @@ export default function App() {
   const [lastSongId, setLastSongId] = useState(loadLastSongId);
   const [pendingTask, setPendingTask] = useState<PracticeTask>();
   const [welcome, setWelcome] = useState(() => !welcomeDismissed());
+
+  // Practice cut off by closing the page last time.
+  useEffect(() => {
+    void (async () => {
+      for (const s of await recoverSessions()) await refreshTasksAfterSession(s);
+    })().catch((e) => console.error('Could not recover the last session', e));
+  }, []);
 
   // Computer-keyboard fallback follows the saved setting (on by default).
   useEffect(() => {
@@ -60,7 +70,10 @@ export default function App() {
   }, [song]);
 
   // Song detection across the whole library, whenever the player is not on the Practise page.
-  const detectOn = !!songs?.length && route.page !== 'practise' && route.page !== 'photo';
+  // In Follow mode it also listens there: after a pause, starting another piece opens it.
+  const [followMode, setFollowMode] = useState(false);
+  const onPractise = route.page === 'practise';
+  const detectOn = !!songs?.length && route.page !== 'photo' && (!onPractise || followMode);
   const detect = useAutoDetect(songs ?? EMPTY, subscribeNotes, { enabled: detectOn });
   const detected = detect.result.status === 'tracking' && detect.result.confidence >= 0.25 && !!detect.result.songId;
   const detectedHands = detect.result.hands;
@@ -69,22 +82,64 @@ export default function App() {
   // Very confident, unambiguous recognition: open the song at that bar (with an Undo toast).
   const historyRef = useRef<TrackerResult[]>([]);
   const prevHash = useRef('#/library');
-  const [toast, setToast] = useState<{ title: string; back: string }>();
+  const [toast, setToast] = useState<{ title: string; songId: string; back: string }>();
+  // After Undo, don't reopen that song until a pause in playing or a move to another page.
+  const suppressRef = useRef<UndoSuppression | undefined>(undefined);
+  // The notes since the last pause: they go along when a song opens by itself. On the Practise page the
+  // song may only change after such a pause (`mayLeave`).
+  const phrase = useRef<PlayedNote[]>([]);
+  const mayLeave = useRef(false);
+  const resetDetect = detect.reset;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = subscribeNotes((n) => {
+      suppressRef.current = nextSuppression(suppressRef.current, { noteMs: performance.now() });
+      phrase.current.push(n);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        phrase.current = [];
+        historyRef.current = [];
+        mayLeave.current = true;
+        resetDetect();
+      }, PHRASE_PAUSE_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [resetDetect]);
+  useEffect(() => {
+    mayLeave.current = false;
+  }, [pageKey]);
+  useEffect(() => {
+    suppressRef.current = nextSuppression(suppressRef.current, { page: route.page });
+  }, [route.page]);
   useEffect(() => {
     const res = detect.result;
     const hist = historyRef.current;
     if (hist[hist.length - 1] === res) return;
-    const open = detectOn ? shouldAutoOpen(res, hist, { enabled: loadSettings().autoOpenDetected, page: route.page }) : undefined;
+    // still the open song: stay until the next pause
+    if (onPractise && res.status === 'tracking' && res.songId === routeSongId && res.confidence >= STAY_CONFIDENCE) mayLeave.current = false;
+    const open = detectOn && (!onPractise || mayLeave.current)
+      ? shouldAutoOpen(res, hist, {
+          enabled: loadSettings().autoOpenDetected,
+          page: route.page,
+          suppressedSongId: suppressRef.current?.songId,
+        })
+      : undefined;
     hist.push(res);
     if (hist.length > 8) hist.shift();
     const target = open && songMap.get(open.songId);
-    if (open && target) {
+    if (open && target && !(onPractise && open.songId === routeSongId)) {
+      carryNotes(open.songId, phrase.current);
+      phrase.current = [];
       prevHash.current = location.hash || '#/library';
       historyRef.current = [];
-      setToast({ title: target.title, back: prevHash.current });
-      navigate({ page: 'practise', songId: open.songId, bar: open.bar, hands: open.hands });
+      setToast({ title: target.title, songId: open.songId, back: prevHash.current });
+      // No `hands`: the player may have started with one hand and then add the other.
+      navigate({ page: 'practise', songId: open.songId, bar: open.bar });
     }
-  }, [detect.result, detectOn, route.page, songMap]);
+  }, [detect.result, detectOn, onPractise, routeSongId, route.page, songMap]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(undefined), 6000);
@@ -128,6 +183,7 @@ export default function App() {
         bar={route.bar}
         hands={route.hands}
         onPickSong={pickSong('practise')}
+        onFollowModeChange={setFollowMode}
         pendingTask={pendingTask}
         onPendingTaskUsed={() => setPendingTask(undefined)}
       />
@@ -151,12 +207,12 @@ export default function App() {
   return (
     <div className="app">
       <TopBar route={route} midi={midi} lastSongId={lastSongId} />
-      {(welcome || (detectOn && (route.page === 'library' || detected))) && (
+      {!onPractise && (welcome || (detectOn && (route.page === 'library' || detected))) && (
         <div className="app-banners">
           {welcome && (
             <div className="app-welcome" role="note">
               <div>
-                <strong>Welcome!</strong> Plug in your piano, pick a song, press <strong>Start</strong>.
+                <strong>Welcome!</strong> Plug in your piano, pick a song and just play: no need to press Start.
                 <span className="app-muted">
                   {' '}
                   No piano at hand? Your computer keyboard plays notes too (A S D F… for C D E F…). Or just start playing a piece you know – the
@@ -184,7 +240,10 @@ export default function App() {
           <a
             href={toast.back}
             className="app-btn app-btn--quiet"
-            onClick={() => setToast(undefined)}
+            onClick={() => {
+              suppressRef.current = { songId: toast.songId, page: parseHash(toast.back).page, lastNoteMs: performance.now() };
+              setToast(undefined);
+            }}
           >
             Undo
           </a>
@@ -196,3 +255,7 @@ export default function App() {
 }
 
 const EMPTY: Song[] = [];
+/** This much silence ends a phrase: detection starts afresh, and another piece may be opened from the Practise page. */
+const PHRASE_PAUSE_MS = 4000;
+/** On the Practise page: at this confidence the player is taken to be playing the open song. */
+const STAY_CONFIDENCE = 0.6;

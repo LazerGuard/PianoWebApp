@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PianoDb } from '../core/db';
 import { songFromText } from '../core/music';
 import { synthPerformance } from '../core/testing/synth';
 import type { MatchRecord, SessionSettings } from '../core/types';
 import { createMainThreadMatcherClient } from './client';
-import { createSessionRecorder, saveSession } from './session';
+import { createSessionRecorder, recoverSessions, saveSession } from './session';
 
 describe('session recording', () => {
   it('records played notes, pedal and matches through the client, and saves', async () => {
@@ -36,5 +36,30 @@ describe('session recording', () => {
     await saveSession(s, db);
     expect((await db.sessions.get(s.id))?.matches).toHaveLength(4);
     expect((await client.getResults()).accuracy).toBe(1);
+  });
+
+  it('recovers a session whose save was cut off by closing the page', async () => {
+    const store = new Map<string, string>();
+    const fake = new Proxy({}, {
+      ownKeys: () => [...store.keys()],
+      getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+      get: (_t, k) => ({
+        setItem: (a: string, b: string) => store.set(a, b),
+        getItem: (a: string) => store.get(a) ?? null,
+        removeItem: (a: string) => store.delete(a),
+      })[k as 'getItem'],
+    });
+    vi.stubGlobal('localStorage', fake);
+    const db = new PianoDb('session-recover');
+    const s = createSessionRecorder('x', { mode: 'free', hands: 'both', tempoPct: 100 }).finish();
+    const closed = { sessions: { put: () => new Promise(() => undefined) } } as unknown as PianoDb;
+    void saveSession(s, closed); // never finishes
+    expect(store.size).toBe(1);
+    expect((await recoverSessions(db)).map((x) => x.id)).toEqual([s.id]);
+    expect(await db.sessions.get(s.id)).toBeTruthy();
+    expect(store.size).toBe(0);
+    await saveSession(s, db);
+    expect(store.size).toBe(0); // a normal save leaves nothing behind
+    vi.unstubAllGlobals();
   });
 });

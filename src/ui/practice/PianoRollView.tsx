@@ -1,7 +1,7 @@
 // Falling-notes piano roll with an 88-key keyboard, drawn on a canvas at display refresh rate.
 import { useEffect, useRef } from 'react';
 import type { HandsSetting, MatchResultKind, Song } from '../../core/types';
-import { HAND_COLOURS, HIGH, LOW, STATUS_COLOURS, keyboardLayout, type KeyGeom } from './rollLayout';
+import { HAND_COLOURS, HIGH, LOW, STATUS_COLOURS_DARK, keyboardLayout, type KeyGeom } from './rollLayout';
 
 export type RollFrame = {
   beat: number; // current score position in quarter beats
@@ -10,17 +10,19 @@ export type RollFrame = {
   noteStatus: Readonly<Record<string, MatchResultKind>>;
 };
 
+/** Smallest height of one beat, so notes stay readable when the roll is low. */
+const MIN_PX_PER_BEAT = 20;
+
 export type PianoRollViewProps = {
   song: Song;
   hands: HandsSetting;
   /** Called every animation frame; keep it cheap (read refs). */
   getFrame: () => RollFrame;
-  lookaheadBeats?: number; // how much music is visible above the keyboard (default 8)
-  height?: number;
+  lookaheadBeats?: number; // how much music is visible above the keyboard (default 8; less when the roll is low)
   loop?: [number, number];
 };
 
-export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, height = 320, loop }: PianoRollViewProps) {
+export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, loop }: PianoRollViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const getFrameRef = useRef(getFrame);
@@ -35,10 +37,12 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let width = 0;
+    let height = 0; // set by the stylesheet (.pr-roll)
     let geom: KeyGeom[] = [];
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
       width = wrap.clientWidth;
+      height = wrap.clientHeight;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -61,7 +65,8 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
       const f = getFrameRef.current();
       const kbH = Math.min(110, Math.max(60, height * 0.28));
       const rollH = height - kbH;
-      const ppb = rollH / lookaheadBeats;
+      const ppb = Math.max(MIN_PX_PER_BEAT, rollH / lookaheadBeats);
+      const topBeat = f.beat + rollH / ppb;
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, width, rollH);
@@ -76,8 +81,8 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
         ctx.moveTo(0, y + 0.5);
         ctx.lineTo(width, y + 0.5);
         ctx.stroke();
-        ctx.fillStyle = '#6b7280';
-        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillStyle = '#d1d5db';
+        ctx.font = '13px system-ui, sans-serif';
         ctx.fillText(String(m.index), 4, y - 3);
       }
       if (loopRange && loopRange[0] !== undefined && loopRange[1] !== undefined) {
@@ -89,7 +94,7 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
 
       // falling notes
       for (const n of notes) {
-        if (n.onsetBeats + n.durationBeats < f.beat - 0.5 || n.onsetBeats > f.beat + lookaheadBeats) continue;
+        if (n.onsetBeats + n.durationBeats < f.beat - 0.5 || n.onsetBeats > topBeat) continue;
         const g = geom[n.pitch];
         if (!g) continue;
         const yBottom = rollH - (n.onsetBeats - f.beat) * ppb;
@@ -102,7 +107,7 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
         ctx.fill();
         if (status) {
           ctx.lineWidth = 3;
-          ctx.strokeStyle = STATUS_COLOURS[status];
+          ctx.strokeStyle = STATUS_COLOURS_DARK[status];
           ctx.stroke();
         }
       }
@@ -128,16 +133,18 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, heigh
       for (let p = LOW; p <= HIGH; p++) if (!geom[p].black) drawKey(p);
       for (let p = LOW; p <= HIGH; p++) if (geom[p].black) drawKey(p);
       // C labels
-      ctx.fillStyle = '#6b7280';
-      ctx.font = '9px system-ui, sans-serif';
-      for (let p = 24; p <= HIGH; p += 12) ctx.fillText(`C${p / 12 - 1}`, geom[p].x + 2, height - 4);
+      ctx.fillStyle = '#374151';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      for (let p = 24; p <= HIGH; p += 12) ctx.fillText(`C${p / 12 - 1}`, geom[p].x + geom[p].w / 2, height - 5);
+      ctx.textAlign = 'start';
     };
     raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
       ro?.disconnect();
     };
-  }, [song, hands, lookaheadBeats, height, loop]);
+  }, [song, hands, lookaheadBeats, loop]);
 
   return (
     <div className="pr-roll" ref={wrapRef}>

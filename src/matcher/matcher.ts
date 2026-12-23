@@ -32,6 +32,8 @@ export type MatcherState = {
   started: boolean;
   finished: boolean;
   pass: number;
+  /** The latest pass in which every note was judged (-1: none yet). */
+  lastComplete: number;
   /** Wait mode: chord index in the practised range. Play-along: index of the earliest unresolved expected note. */
   cursor: number;
   measure: number;
@@ -95,6 +97,9 @@ export function computeWindows(tempoPct: number, opts: MatcherOptions = {}): Mat
   return { correctMs, acceptMs };
 }
 
+/** Wait mode: a gap this long may mean that the player goes back to the start of the loop. */
+export const RESTART_PAUSE_MS = 1200;
+
 type Expected = {
   note: ScoreNote;
   due: number;
@@ -138,6 +143,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   const emit = (rec: MatchRecord, pass: number, out: MatchRecord[]) => {
     const p = Math.max(0, pass);
     ensurePassEntry(p, mode === 'playalong' ? t0 + p * passLenMs : lastTime);
+    rec.pass = p;
     records.push(rec);
     out.push(rec);
     passRecords[p].push(rec);
@@ -186,6 +192,32 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
   let pending = new Map<number, ScoreNote[]>(); // pitch -> notes still needed
   let waitPass = 0;
   let waitFinished = false;
+  // Going back to the start of the loop: after a pause, the player plays the first two chords again.
+  // `restart` collects the notes since that pause while they fit; `offTrack`: one of them did not fit the cursor.
+  let restart: { chord: number; left: Set<number>; notes: { p: PlayedNote; playedIndex: number; chord: number }[]; offTrack: boolean } | undefined;
+  let lastOnset = -Infinity;
+  const chordPitches = (i: number) => new Set((chords[i] ?? []).map((n) => n.pitch));
+  /** Follows the notes since the last pause; true once they are the opening two chords, played instead of the current ones. */
+  const wantsRestart = (p: PlayedNote, playedIndex: number): boolean => {
+    const paused = p.onMs - lastOnset >= RESTART_PAUSE_MS;
+    lastOnset = p.onMs;
+    if (!loop || chords.length < 3) return false;
+    if (paused) restart = chordIdx > 0 ? { chord: 0, left: chordPitches(0), notes: [], offTrack: false } : undefined;
+    if (!restart) return false;
+    if (!restart.left.delete(p.pitch)) {
+      restart = undefined;
+      return false;
+    }
+    restart.notes.push({ p, playedIndex, chord: restart.chord });
+    if (!pending.has(p.pitch)) restart.offTrack = true;
+    if (restart.left.size) return false;
+    if (restart.chord === 0) {
+      restart.chord = 1;
+      restart.left = chordPitches(1);
+      return false;
+    }
+    return restart.offTrack;
+  };
   const loadChord = () => {
     pending = new Map();
     for (const n of chords[chordIdx] ?? []) {
@@ -281,6 +313,22 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       emit({ playedIndex, result: 'extra' }, waitPass, out);
       return;
     }
+    if (wantsRestart(p, playedIndex)) {
+      // The unfinished pass stays incomplete; the notes that led here open a new one.
+      const notes = restart!.notes;
+      restart = undefined;
+      waitPass++;
+      ensurePassEntry(waitPass, notes[0].p.onMs);
+      for (let c = 0; c < 2; c++) {
+        for (const n of chords[c]) {
+          const by = notes.find((x) => x.chord === c && x.p.pitch === n.pitch);
+          emit({ scoreNoteId: n.id, playedIndex: by?.playedIndex, result: 'correct' }, waitPass, out);
+        }
+      }
+      chordIdx = 2;
+      loadChord();
+      return;
+    }
     const list = pending.get(p.pitch);
     if (list?.length) {
       // One key press satisfies every expected note of that pitch in the chord (e.g. both hands on C4).
@@ -330,12 +378,14 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
     return rangeStartBeat + msToBeats(rel, bpm);
   };
 
+  const lastComplete = () => passes.reduce((a, p) => (p.complete ? p.pass : a), -1);
+
   const getState = (): MatcherState => {
     if (mode === 'wait' || mode === 'free') {
       const chord = waitFinished ? [] : (chords[chordIdx] ?? []);
       const beat = positionAt(lastTime);
       return {
-        mode, started, finished: mode === 'wait' && waitFinished, pass: waitPass, cursor: chordIdx,
+        mode, started, finished: mode === 'wait' && waitFinished, pass: waitPass, lastComplete: lastComplete(), cursor: chordIdx,
         measure: chord[0]?.measure ?? (waitFinished ? toBar : fromBar), beat, expected: chord,
         pendingPitches: [...pending.keys()].sort((a, b) => a - b), lastTimeMs: lastTime,
       };
@@ -346,7 +396,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
     const beat = positionAt(lastTime);
     const finished = started && !loop && expected.length > 0 && firstOpen >= expected.length;
     return {
-      mode, started, finished, pass: passAt(lastTime), cursor: firstOpen,
+      mode, started, finished, pass: passAt(lastTime), lastComplete: lastComplete(), cursor: firstOpen,
       measure: Math.min(toBar, Math.max(fromBar, measureAtBeat(song, beat))), beat, expected: chord,
       pendingPitches: chord.map((n) => n.pitch), lastTimeMs: lastTime,
     };

@@ -7,13 +7,23 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
 const isBlack = (p: number) => BLACK.has(p % 12);
 
 export const HAND_COLOURS = { R: '#3b82f6', L: '#a855f7' } as const;
+/** Judgement colours on white paper (all at least 4.5:1). */
 export const STATUS_COLOURS: Record<MatchResultKind, string> = {
-  correct: '#16a34a',
-  early: '#f59e0b',
-  late: '#f59e0b',
+  correct: '#15803d',
+  early: '#b45309',
+  late: '#b45309',
   wrong: '#dc2626',
   missed: '#dc2626',
   extra: '#dc2626',
+};
+/** Lighter variants for the dark piano roll. */
+export const STATUS_COLOURS_DARK: Record<MatchResultKind, string> = {
+  correct: '#4ade80',
+  early: '#fbbf24',
+  late: '#fbbf24',
+  wrong: '#f87171',
+  missed: '#f87171',
+  extra: '#f87171',
 };
 
 export type KeyGeom = { x: number; w: number; black: boolean };
