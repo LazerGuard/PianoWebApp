@@ -1,4 +1,7 @@
 // Small settings kept in localStorage.
+/** Read from the sheet music, the falling notes (piano roll), or both. */
+export type ReadFrom = 'sheet' | 'roll' | 'both';
+
 export type AppSettings = {
   midiInputId?: string;
   midiInputName?: string;
@@ -7,11 +10,12 @@ export type AppSettings = {
   aiCoaching: boolean;
   timingWindowScale: number; // 1 = default windows, >1 looser
   keyboardFallback?: boolean; // computer-keyboard input on (default true)
+  readFrom: ReadFrom; // what the Practise page shows
   autoOpenDetected?: boolean; // open a confidently recognised song automatically (default true)
 };
 
 const KEY = 'piano-practice-settings';
-const DEFAULTS: AppSettings = { latencyMs: 0, aiCoaching: false, timingWindowScale: 1 };
+const DEFAULTS: AppSettings = { latencyMs: 0, aiCoaching: false, timingWindowScale: 1, readFrom: 'sheet' };
 
 export function loadSettings(): AppSettings {
   try {

@@ -40,8 +40,6 @@ export type PracticeScreenProps = {
 
 export type PracticeMode = 'follow' | 'wait' | 'playalong';
 
-type View = 'sheet' | 'roll' | 'both';
-
 type Running = {
   client: MatcherClient;
   recorder: SessionRecorder;
@@ -94,7 +92,9 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const [loopA, setLoopA] = useState(initialSettings?.loop?.[0] ?? 1);
   const [loopB, setLoopB] = useState(initialSettings?.loop?.[1] ?? Math.min(lastBar, 4));
   const [metronomeOn, setMetronomeOn] = useState(!!initialMetronome);
-  const [view, setView] = useState<View>(song.musicXml ? 'both' : 'roll');
+  // Chosen on the Settings page; a song without notation can only be shown as falling notes.
+  const [readFrom] = useState(() => loadSettings().readFrom);
+  const view = song.musicXml ? readFrom : 'roll';
   const [keyboardOn, setKeyboardOnState] = useState(() => loadSettings().keyboardFallback ?? true);
   const setKeyboardOn = (on: boolean) => {
     setKeyboardOnState(on);
@@ -559,10 +559,6 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
             </>
           )}
         </fieldset>
-        <div className="pr-group">
-          <span className="pr-label" aria-hidden>View</span>
-          <Seg label="View" value={view} onChange={setView} options={[['sheet', 'Sheet'], ['roll', 'Roll'], ['both', 'Both']]} />
-        </div>
         {followMode ? (
           <div className="pr-follow-actions">
             <span className={`pr-follow-status ${follow.active ? 'on' : ''}`} data-testid="follow-status">
@@ -654,7 +650,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
           colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
         />
       )}
-      {(view === 'roll' || view === 'both' || !song.musicXml) && (
+      {(view === 'roll' || view === 'both') && (
         <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} />
       )}
     </div>

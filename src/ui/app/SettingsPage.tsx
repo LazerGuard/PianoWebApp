@@ -1,7 +1,7 @@
 // Settings: MIDI input, latency calibration, timing tolerance, keyboard fallback, photo import key and model,
 // AI coaching, library backup / restore, browser support.
 import { useRef, useState } from 'react';
-import { loadSettings, saveSettings } from '../../core/settings';
+import { loadSettings, saveSettings, type ReadFrom } from '../../core/settings';
 import { downloadLibraryBackup, importLibrary } from '../../library/libraryStore';
 import { runCalibration, type CalibrationResult } from '../../midi/calibration';
 import { useMidi } from '../../midi/useMidi';
@@ -15,6 +15,12 @@ const TOLERANCES: { value: number; label: string; hint: string }[] = [
   { value: 0.7, label: 'Strict', hint: 'tight timing windows, for polishing' },
   { value: 1, label: 'Normal', hint: 'the default' },
   { value: 1.5, label: 'Relaxed', hint: 'more forgiving, good when learning' },
+];
+
+const READ_FROM: { value: ReadFrom; label: string; hint: string }[] = [
+  { value: 'sheet', label: 'Sheet music', hint: 'the notation takes up the whole page; the default' },
+  { value: 'roll', label: 'Falling notes', hint: 'notes fall onto a keyboard that shows which keys to press' },
+  { value: 'both', label: 'Both', hint: 'sheet music above, falling notes below' },
 ];
 
 export function SettingsPage() {
@@ -105,6 +111,28 @@ export function SettingsPage() {
             <small>A W S E D F T G Y H U J K play C to C; Z / X shift an octave down / up.</small>
           </span>
         </label>
+      </section>
+
+      <section className="app-card">
+        <h2>Read from</h2>
+        <p>What the Practise page shows while you play.</p>
+        <div className="app-seg" role="radiogroup" aria-label="Read from">
+          {READ_FROM.map((r) => (
+            <button
+              key={r.value}
+              type="button"
+              role="radio"
+              aria-checked={settings.readFrom === r.value}
+              className={settings.readFrom === r.value ? 'on' : ''}
+              onClick={() => update({ readFrom: r.value })}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <p className="app-muted">
+          {READ_FROM.filter((r) => r.value === settings.readFrom).map((r) => `${r.label}: ${r.hint}.`)} Songs without sheet music always show falling notes.
+        </p>
       </section>
 
       <section className="app-card">
