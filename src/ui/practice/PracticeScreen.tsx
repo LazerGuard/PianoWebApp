@@ -12,6 +12,7 @@ import { createMatcherClient, type MatcherClient } from '../../matcher/client';
 import { createSessionRecorder, saveSession, type SessionRecorder } from '../../matcher/session';
 import { runCalibration, type CalibrationResult } from '../../midi/calibration';
 import type { InputEvent } from '../../midi/events';
+import { getMidi, pianoLive, type MidiSnapshot } from '../../midi/midiInput';
 import { useMidi } from '../../midi/useMidi';
 import { Metronome, getAudioContext } from './metronome';
 import { PianoRollView, type RollFrame } from './PianoRollView';
@@ -39,6 +40,12 @@ export type PracticeScreenProps = {
 };
 
 export type PracticeMode = 'follow' | 'wait' | 'playalong';
+
+/** Music only: kept while the app is open, so it stays on when another song opens by itself. */
+let fullPageOn = false;
+const ZOOM_MIN = 0.6;
+const ZOOM_MAX = 2;
+const ZOOM_STEP = 0.15;
 
 type Running = {
   client: MatcherClient;
@@ -78,6 +85,8 @@ type PassResult = { pass: number; clean: boolean; accuracy: number };
 const CLEAN_ACCURACY = 0.95;
 /** Notes this long before the first beat of Play-along are not part of the run (they would only count as extras). */
 const EARLY_NOTES_MS = 600;
+/** Notes over Wi-Fi may arrive this late (with the right time) before a note is called missed. */
+const LINK_GRACE_MS = 200;
 /** After a finished task, notes do not start another run until the next task had time to load. */
 const TASK_DONE_REST_MS = 3000;
 
@@ -95,6 +104,17 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   // Chosen on the Settings page; a song without notation can only be shown as falling notes.
   const [readFrom] = useState(() => loadSettings().readFrom);
   const view = song.musicXml ? readFrom : 'roll';
+  const [zoom, setZoomState] = useState(() => loadSettings().sheetZoom);
+  const zoomBy = (d: number) => {
+    const z = Math.round(clamp(zoom + d, ZOOM_MIN, ZOOM_MAX) * 100) / 100;
+    setZoomState(z);
+    saveSettings({ sheetZoom: z });
+  };
+  const [fullPage, setFullPageState] = useState(fullPageOn);
+  const setFullPage = (on: boolean) => {
+    fullPageOn = on;
+    setFullPageState(on);
+  };
   const [keyboardOn, setKeyboardOnState] = useState(() => loadSettings().keyboardFallback ?? true);
   const setKeyboardOn = (on: boolean) => {
     setKeyboardOnState(on);
@@ -332,7 +352,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     setColourEpoch((x) => x + 1);
     setMessage(undefined);
     const recorder = createSessionRecorder(song.id, settings);
-    const client = createMatcherClient(song, settings, { timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + 40 }, (r, s) => {
+    const client = createMatcherClient(song, settings, { timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + (getMidi().getSnapshot().remote ? LINK_GRACE_MS : 40) }, (r, s) => {
       if (runRef.current === run) onUpdate(r, s); // late updates of an ended run are not for the next one
     });
     const run: Running = {
@@ -470,13 +490,14 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
 
   const accuracy = accuracyOf(counts);
   const judged = Object.values(counts).reduce((a, b) => a + b, 0);
-  const midiMessage = midiStatusMessage(midi.status, midi.error, midi.inputs.length, midi.connected);
+  const live = pianoLive(midi);
+  const midiMessage = midiStatusMessage(midi);
 
   const opening = useMemo(() => openingPitches(song, hands, loop), [song, hands, loop]);
 
   const setup = (
     <>
-      <label>
+      {!midi.remote && <label>
         Input{' '}
         <select value={midi.selectedId ?? ''} onChange={(e) => midi.select(e.target.value || undefined)} disabled={midi.status !== 'ready'}>
           <option value="">{midi.inputs.length ? 'Choose a MIDI device' : 'No MIDI device'}</option>
@@ -487,7 +508,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
             </option>
           ))}
         </select>
-      </label>
+      </label>}
       <label className="pr-check">
         <input type="checkbox" checked={keyboardOn} onChange={(e) => setKeyboardOn(e.target.checked)} /> Computer keyboard
       </label>
@@ -508,13 +529,13 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   );
 
   return (
-    <div className={`pr-screen pr-view-${view}`}>
+    <div className={`pr-screen pr-view-${view} ${fullPage ? 'pr-full' : ''}`}>
       <header className="pr-header">
         <h2 className="pr-title">{song.title}</h2>
         {song.composer && <span className="pr-sub">{song.composer}</span>}
       </header>
       {midiMessage && <p className={`pr-banner ${midi.status === 'ready' ? '' : 'pr-warn'}`}>{midiMessage}</p>}
-      {!midi.connected && <div className="pr-midi">{setup}</div>}
+      {!live && !midi.remote && <div className="pr-midi">{setup}</div>}
 
       <section className={`pr-controls ${followMode ? 'follow' : ''}`} aria-label="Practice controls">
         <div className="pr-group">
@@ -629,12 +650,23 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
             {message}
           </p>
         </div>
-        {midi.connected && (
-          <details className="pr-setup">
-            <summary>Piano setup</summary>
-            <div className="pr-midi pr-setup-panel">{setup}</div>
-          </details>
-        )}
+        <div className="pr-tools">
+          {view !== 'roll' && (
+            <div className="pr-seg" role="group" aria-label="Size of the music">
+              <button type="button" aria-label="Smaller music" title="Smaller music" disabled={zoom <= ZOOM_MIN} onClick={() => zoomBy(-ZOOM_STEP)}>−</button>
+              <button type="button" aria-label="Larger music" title="Larger music" disabled={zoom >= ZOOM_MAX} onClick={() => zoomBy(ZOOM_STEP)}>+</button>
+            </div>
+          )}
+          <button type="button" className="pr-btn" aria-pressed={fullPage} onClick={() => setFullPage(!fullPage)}>
+            {fullPage ? 'Show controls' : 'Full page'}
+          </button>
+          {(live || midi.remote) && (
+            <details className="pr-setup">
+              <summary>Piano setup</summary>
+              <div className="pr-midi pr-setup-panel">{setup}</div>
+            </details>
+          )}
+        </div>
       </div>
 
       {countIn > 0 && (
@@ -645,6 +677,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
       {(view === 'sheet' || view === 'both') && (
         <SheetMusicView
           song={song}
+          zoom={zoom}
           cursorBeat={sheetBeat}
           noteStatus={followMode ? follow.noteStatus : noteStatus}
           colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
@@ -657,7 +690,9 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   );
 }
 
-function midiStatusMessage(status: string, error: string | undefined, nInputs: number, connected: boolean): string | undefined {
+function midiStatusMessage({ status, error, inputs, connected, remote }: MidiSnapshot): string | undefined {
+  if (remote?.state === 'connecting') return 'Connecting to your computer… Check that it is awake with this site open.';
+  if (remote?.state === 'connected') return remote.pianoConnected ? undefined : 'Your computer is linked, but it has no piano. Switch the piano on and check it there.';
   switch (status) {
     case 'unsupported':
     case 'denied':
@@ -668,7 +703,7 @@ function midiStatusMessage(status: string, error: string | undefined, nInputs: n
     case 'pending':
       return 'Waiting for MIDI permission… (allow it in the browser prompt; in Firefox this can take up to 15 seconds)';
     case 'ready':
-      if (!nInputs) return 'No MIDI device found. Connect your piano by USB and switch it on; it will be picked up automatically.';
+      if (!inputs.length) return 'No MIDI device found. Connect your piano by USB and switch it on; it will be picked up automatically.';
       if (!connected) return 'Choose your piano in the Input list.';
       return undefined;
     default:

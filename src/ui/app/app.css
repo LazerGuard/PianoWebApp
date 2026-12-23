@@ -25,7 +25,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 html { scroll-padding-top: 72px; }
-body { background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { touch-action: manipulation; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); }
 button, input, select, textarea { font: inherit; color: inherit; }
 select, input[type='number'], input[type='text'], input[type='password'], input[type='search'] {
@@ -52,10 +53,15 @@ select, input[type='number'], input[type='text'], input[type='password'], input[
 .app-nav a:hover { background: var(--surface-2); color: var(--ink); }
 .app-nav a.active { background: var(--accent-soft); color: var(--accent); }
 .app-midi {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 8px; max-width: 360px;
+  display: inline-flex; align-items: center; gap: 8px; max-width: 360px;
   padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
   color: var(--muted); text-decoration: none; font-size: 0.85rem;
 }
+.app-top nav { margin-right: auto; }
+.app-ipad { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--accent); text-decoration: none; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.app-ipad:hover { border-color: var(--accent); }
+.app-ipad.active { background: var(--accent-soft); }
+.app-midi-dot.app-midi-dot--ok { background: var(--ok); }
 .app-midi-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-midi-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #9aa4b2; display: inline-block; }
 .app-midi--ok { color: var(--ok); border-color: #bfe3cc; background: var(--ok-soft); }
@@ -151,7 +157,7 @@ select, input[type='number'], input[type='text'], input[type='password'], input[
   .app-practise:has(.coach-task--open) .app-tasks-btn { display: none; }
 }
 /* The "Opened ..." toast floats over the page bar: it must not push the music when it goes away. */
-.app:has(.app-practise) > .app-welcome[role='status'] { position: fixed; z-index: 30; top: 62px; left: 50%; transform: translateX(-50%); max-width: 90vw; box-shadow: var(--shadow); }
+.app:has(.app-practise) > .app-welcome[role='status'] { position: fixed; z-index: 50; top: 62px; left: 50%; transform: translateX(-50%); max-width: 90vw; box-shadow: var(--shadow); }
 
 /* Progress page */
 .app-progress-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -191,8 +197,19 @@ select, input[type='number'], input[type='text'], input[type='password'], input[
 .pi-screen { padding: 20px var(--page-pad) 48px; max-width: 1400px; }
 .pi-btn-primary { background: var(--accent); border-color: var(--accent); }
 
+/* Touch screens: Safari zooms the whole page into a field with text smaller than 16px. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; }
+  .app-nav a, .app-midi, .app-ipad { min-height: 44px; display: inline-flex; align-items: center; }
+}
+/* Tablet held upright: one row in the top bar */
+@media (max-width: 1000px) {
+  .app-brand span { display: none; }
+  .app-top { column-gap: 12px; }
+  .app-nav a { padding: 7px 11px; }
+}
 @media (max-width: 760px) {
-  .app-midi { margin-left: 0; max-width: 100%; }
+  .app-midi { max-width: 100%; }
   .app-nav a { padding: 6px 10px; }
   .app-picker select { min-width: 0; }
 }

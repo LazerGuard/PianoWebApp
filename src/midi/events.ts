@@ -1,7 +1,7 @@
 // Input event stream shared by Web MIDI and the computer-keyboard fallback.
 import type { PlayedNote } from '../core/types';
 
-export type InputSource = 'midi' | 'keyboard';
+export type InputSource = 'midi' | 'keyboard' | 'remote'; // remote: a piano on a linked computer (src/link)
 
 export type NoteOnEvent = {
   type: 'noteon';

@@ -30,6 +30,9 @@ on your computer.
 - **Coach** – after each session, rule-based tasks such as "Bars 5–6, right hand, 70 % tempo, 3 clean
   runs" (optionally an AI practice plan), with one click to start a task with the right settings.
 - **Progress** – accuracy and tempo over time and a bar-by-bar heat map per song.
+- **Use on iPad** – leave the piano plugged into the computer and read from an iPad (or any other device) on the
+  piano: pair the two once with a QR code, and what you play shows up on the iPad over your own Wi-Fi.
+  *Full page* on the Practise page hides everything but the music; − / + change its size.
 - **Latency calibration** – measure the delay of your piano and computer so timing judgements are fair.
 
 ## How to use
@@ -40,6 +43,18 @@ on your computer.
 3. Pick a song in the **Library**, press **Practise** and start playing (Follow mode). For *Wait* or
    *Play-along*, choose the mode and play the first notes (or press **Start**).
 4. Once, run **Settings → Latency → Measure latency** and tap along with the clicks.
+
+### Piano on the computer, music on the iPad
+
+1. On the computer, open the site, connect the piano and choose **Use on iPad → Show the pairing code**.
+2. Scan the QR code with the iPad's camera (or open the site there, choose **Connect to computer** and type the code).
+3. Pick a song on the iPad and play. Leave the site open on the computer and the computer awake.
+
+Both devices remember the pairing. They must be on the same network; guest Wi-Fi and VPNs often keep devices apart.
+The devices find each other through the public [PeerJS](https://peerjs.com) service, which sees the pairing code and
+network addresses but not the notes: those go directly between the devices (WebRTC, encrypted), and there is no relay
+server. Notes carry the computer's time, so a slow moment on the Wi-Fi does not make them count as late. For timing in
+*Play-along*, measure the latency on the iPad as well.
 
 ### Computer keyboard fallback
 
@@ -70,8 +85,11 @@ npm run build      # type-check and build to dist/
 npm run preview    # serve dist/
 ```
 
+To test the iPad link without the public PeerJS service, run a local [PeerServer](https://github.com/peers/peerjs-server)
+and set `VITE_PEER_SERVER=host:port` when building.
+
 The build uses `base: './'` and hash routing (`#/library`, `#/practise/<songId>?bar=N`,
-`#/progress/<songId>`, `#/settings`, `#/photo`), so `dist/` works from any sub-path, e.g. GitHub Pages at
+`#/progress/<songId>`, `#/settings`, `#/photo`, `#/link/<code>`), so `dist/` works from any sub-path, e.g. GitHub Pages at
 `https://<user>.github.io/PianoWebApp/`. `.github/workflows/deploy.yml` tests, builds and deploys to GitHub
 Pages on every push to `main` (or by hand from the Actions tab). In the repository settings, set
 *Pages → Source* to *GitHub Actions*.
@@ -83,6 +101,7 @@ src/
   App.tsx            app shell: top bar, routing, global song detection
   core/              shared types, IndexedDB (Dexie), settings, music helpers, MusicXML <-> Song
   midi/              Web MIDI input, keyboard fallback, latency calibration, useMidi hook
+  link/              piano on another computer: pairing, WebRTC link, clock sync
   matcher/           note matcher (wait / play-along), follow-mode bar scoring, Web Worker client, session recorder
   library/           library store, MusicXML / MIDI import, built-in catalog (catalog/*.ts)
   photo/             photo import: image preparation, Claude request, checks, conversion to Song
@@ -90,6 +109,7 @@ src/
   coach/             bar statistics, task rules, task store, AI plan
   ui/app/            shell pages: Practise, Tasks & progress, Settings; router; shell CSS (app.css)
   ui/practice/       PracticeScreen, sheet music view, piano roll, metronome
+  ui/link/           pairing page (QR code, code entry, link status)
   ui/library/        LibraryScreen
   ui/photo/          PhotoImportScreen, crop and bar editors, API key settings
   ui/detect/         DetectBanner, useAutoDetect
@@ -108,4 +128,5 @@ src/
 - Practising "from a bar" uses a bar loop (the practice screen always starts at the first bar of the loop
   or of the piece).
 - Data lives in this browser's IndexedDB only: clearing site data deletes it, so use *Back up library*.
-- Safari (macOS and iOS) has no Web MIDI; only the computer keyboard works there.
+- Safari (macOS and iOS) has no Web MIDI; use the link to a computer, or the computer keyboard.
+- Linked devices do not share imported songs, settings or progress yet: use *Back up library* to copy them over.

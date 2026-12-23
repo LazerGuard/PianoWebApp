@@ -1,0 +1,7 @@
+.link-host { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
+.link-qr { flex: none; width: min(260px, 100%); aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.link-host > div { flex: 1 1 260px; }
+.link-code { font-size: 2rem; font-weight: 700; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+.link-code-input { width: 9.5em; font-size: 1.3rem !important; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
+.link-code-input::placeholder { color: #9aa4b2; }
+.link-join { align-self: flex-end; min-height: 44px; }

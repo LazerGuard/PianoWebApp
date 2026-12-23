@@ -13,10 +13,12 @@ describe('hash routes', () => {
     expect(parseHash('#/progress/a%20b')).toEqual({ page: 'progress', songId: 'a b' });
     expect(parseHash('#/settings')).toEqual({ page: 'settings' });
     expect(parseHash('#/photo')).toEqual({ page: 'photo' });
+    expect(parseHash('#/link')).toEqual({ page: 'link' });
+    expect(parseHash('#/link/ABCD2345')).toEqual({ page: 'link', code: 'ABCD2345' });
     expect(parseHash('#/nonsense')).toEqual({ page: 'library' });
   });
   it('round-trips', () => {
-    for (const h of ['#/library', '#/practise/a%20b?bar=3', '#/progress/s1', '#/settings', '#/photo', '#/practise']) {
+    for (const h of ['#/library', '#/practise/a%20b?bar=3', '#/progress/s1', '#/settings', '#/photo', '#/practise', '#/link', '#/link/ABCD2345']) {
       expect(routeHref(parseHash(h))).toBe(h);
     }
   });

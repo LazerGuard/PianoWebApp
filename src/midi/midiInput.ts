@@ -13,6 +13,10 @@ export type MidiStatus =
 
 export type MidiInputInfo = { id: string; name: string; manufacturer?: string; connected: boolean };
 
+/** The piano of a linked computer (see src/link). */
+export type RemotePiano = { state: 'connecting' } | { state: 'connected'; piano?: string; pianoConnected: boolean };
+export type RemoteInput = { type: 'noteon'; pitch: number; velocity: number } | { type: 'noteoff'; pitch: number } | { type: 'pedal'; value: number };
+
 export type MidiSnapshot = {
   status: MidiStatus;
   error?: string;
@@ -25,6 +29,8 @@ export type MidiSnapshot = {
   keyboardEnabled: boolean;
   keyboardOctave: number;
   latencyMs: number;
+  /** Set while this device is linked (or linking) to a computer with a piano. */
+  remote?: RemotePiano;
 };
 
 export const isFirefox = () => typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent);
@@ -66,11 +72,15 @@ export function isWebMidiSupported(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
 }
 
+/** Notes can arrive now: from a piano on this device or on a linked computer. */
+export const pianoLive = (m: MidiSnapshot) => m.connected || (m.remote?.state === 'connected' && m.remote.pianoConnected);
+
 export class MidiManager {
   readonly bus = new InputBus();
   private access?: MIDIAccess;
   private attached?: MIDIInput;
   private held = new Set<number>(); // pitches sounding on the attached port
+  private remoteHeld = new Set<number>(); // pitches sounding on the linked computer's piano
   private snapshot: MidiSnapshot;
   private stateListeners = new Set<() => void>();
   private detachKeyboard?: () => void;
@@ -137,7 +147,7 @@ export class MidiManager {
 
   private async doInit() {
     if (!isWebMidiSupported()) {
-      this.set({ status: 'unsupported', error: 'This browser has no Web MIDI (Safari does not support it). Use Chrome, Edge or Firefox 108+, or play with the computer keyboard.' });
+      this.set({ status: 'unsupported', error: 'This browser has no Web MIDI (Safari does not support it). Plug the piano into a computer and link this device to it, or use Chrome, Edge or Firefox 108+.' });
       return;
     }
     this.set({ status: 'pending', error: undefined });
@@ -266,6 +276,31 @@ export class MidiManager {
     this.set({ selectedId: input.id, selectedName: input.name ?? undefined });
     this.attach(input, false);
     this.refresh();
+  }
+
+  /** The link to a computer changed. Undefined: not linked. */
+  setRemote(remote: RemotePiano | undefined) {
+    const live = remote?.state === 'connected' && remote.pianoConnected;
+    if (!live) {
+      // No more note-offs will come: release whatever is still down.
+      for (const pitch of [...this.remoteHeld]) this.receiveRemote({ type: 'noteoff', pitch }, performance.now());
+    }
+    this.set({ remote });
+  }
+
+  /** A note from the linked computer; `rawMs` is already on this device's clock. */
+  receiveRemote(e: RemoteInput, rawMs: number) {
+    const ms = rawMs - this.snapshot.latencyMs;
+    const source = 'remote';
+    if (e.type === 'noteon') {
+      this.remoteHeld.add(e.pitch);
+      this.bus.emit({ type: 'noteon', note: { pitch: e.pitch, velocity: e.velocity, onMs: ms }, rawMs, source });
+    } else if (e.type === 'noteoff') {
+      this.remoteHeld.delete(e.pitch);
+      this.bus.emit({ type: 'noteoff', pitch: e.pitch, ms, rawMs, source });
+    } else {
+      this.bus.emit({ type: 'pedal', down: e.value >= 64, value: e.value, ms, rawMs, source });
+    }
   }
 
   setKeyboardEnabled(on: boolean) {
