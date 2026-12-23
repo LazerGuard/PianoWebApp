@@ -1,6 +1,7 @@
 import type { LinkState } from '../../link';
 import type { MidiSnapshot } from '../../midi/midiInput';
 import type { Route } from './router';
+import { LastNote } from './LastNote';
 import { routeHref } from './router';
 import { getMidi } from '../../midi';
 import { canConnect, canReconnect, midiStatus } from './status';
@@ -50,6 +51,7 @@ export function TopBar({ route, midi, link, lastSongId }: Props) {
       <a className={`app-midi app-midi--${status.tone}`} href={routeHref({ page: midi.remote ? 'link' : 'settings' })} title={status.title ?? 'MIDI settings'} data-testid="midi-status">
         <span className="app-midi-dot" aria-hidden />
         <span className="app-midi-text">{status.text}</span>
+        {status.tone === 'ok' && <LastNote />}
       </a>
       {canConnect(midi) && (
         <button type="button" className="app-btn app-btn--primary app-connect" onClick={() => void getMidi().init()} data-testid="connect-piano">

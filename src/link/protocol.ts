@@ -9,7 +9,7 @@ export type HostMessage =
   | { t: 'pedal'; v: number; at: number }
   | { t: 'pong'; id: number; at: number };
 /** What the linked device sends. */
-export type ReceiverMessage = { t: 'ping'; id: number };
+export type ReceiverMessage = { t: 'ping'; id: number } | { t: 'reconnect' };
 
 const isMidi = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 127;
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -37,6 +37,7 @@ export function parseHostMessage(x: unknown): HostMessage | undefined {
 export function parseReceiverMessage(x: unknown): ReceiverMessage | undefined {
   if (typeof x !== 'object' || x === null) return undefined;
   const m = x as Record<string, unknown>;
+  if (m.t === 'reconnect') return { t: 'reconnect' };
   return m.t === 'ping' && isNum(m.id) ? { t: 'ping', id: m.id } : undefined;
 }
 
@@ -83,10 +84,16 @@ export class ClockSync {
     return this.samples.length ? this.samples.reduce((a, b) => (b.rtt <= a.rtt ? b : a)) : undefined;
   }
 
-  /** Typical round trip (median), for display. */
+  /** Typical recent round trip (median), for display. */
   get rttMs(): number | undefined {
     if (!this.samples.length) return undefined;
-    return this.samples.map((s) => s.rtt).sort((a, b) => a - b)[this.samples.length >> 1];
+    const recent = this.samples.slice(-5).map((s) => s.rtt).sort((a, b) => a - b);
+    return recent[recent.length >> 1];
+  }
+
+  /** A quick round trip has been measured, so note times can be trusted. */
+  get settled(): boolean {
+    return (this.best?.rtt ?? Infinity) < 60;
   }
 
   /** The computer's time `hostMs` on this device's clock: never in the future, and `nowMs` when it cannot be right. */

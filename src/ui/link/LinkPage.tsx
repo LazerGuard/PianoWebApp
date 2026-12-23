@@ -6,6 +6,7 @@ import { useMidi } from '../../midi/useMidi';
 import { navigate, routeHref } from '../app/router';
 import { midiStatus } from '../app/status';
 import { SyncPanel } from '../sync/SyncPanel';
+import { PianoCheck } from './PianoCheck';
 import './link.css';
 
 const QrCode = lazy(() => import('./QrCode'));
@@ -123,7 +124,7 @@ function HostCard({ link }: { link: Extract<LinkState, { role: 'host' }> }) {
           <p className="link-code" data-testid="link-code">{formatCode(link.code)}</p>
           <p className={`app-status app-status--${link.devices ? 'ok' : 'idle'}`} role="status" data-testid="host-status">
             <span className="app-midi-dot" aria-hidden />
-            {link.devices ? `${link.devices === 1 ? '1 device' : `${link.devices} devices`} connected` : link.phase === 'ready' ? 'Waiting for the iPad…' : link.phase === 'starting' ? 'Getting ready…' : 'Not reachable yet, trying again…'}
+            {link.elsewhere ? 'Another tab of this site is linked to the iPad' : link.devices ? `${link.devices === 1 ? '1 device' : `${link.devices} devices`} connected` : link.phase === 'ready' ? 'Waiting for the iPad…' : link.phase === 'starting' ? 'Getting ready…' : 'Not reachable yet, trying again…'}
           </p>
           {link.error && <p className="app-note app-note--warn">{link.error}</p>}
           <p className={`app-status app-status--${piano.tone}`}>
@@ -131,6 +132,7 @@ function HostCard({ link }: { link: Extract<LinkState, { role: 'host' }> }) {
           </p>
         </div>
       </div>
+      {piano.tone === 'ok' && <PianoCheck />}
       <SyncPanel />
       <p className="app-muted">
         Leave this site open and the computer awake; any page of the site is fine. You only pair once: next time, just open the site on both.
@@ -158,6 +160,7 @@ function ReceiverCard({ link, lastSongId }: { link: Extract<LinkState, { role: '
         <span className="app-midi-dot" aria-hidden /> {status.text}
       </p>
       {!connected && link.problem && <p className="app-note app-note--warn" data-testid="link-problem">{PROBLEMS[link.problem]}</p>}
+      {connected && status.tone === 'ok' && <PianoCheck />}
       {connected && link.rttMs !== undefined && (
         <p className="app-muted">Wi-Fi delay: about {Math.max(1, Math.round(link.rttMs / 2))} ms.</p>
       )}

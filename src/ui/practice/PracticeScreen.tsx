@@ -21,6 +21,7 @@ import { useFollowSession } from './useFollowSession';
 import { takeCarriedNotes } from './carryOver';
 import { countInOf, createOpeningDetector, openingPitches, PLAYALONG_IDLE_MAX_MS, PLAYALONG_IDLE_MIN_MS, TEMPO_STEP, trimRun, WAIT_IDLE_MS } from './runHelpers';
 import { useWakeLock } from './useWakeLock';
+import { PianoCheck } from '../link/PianoCheck';
 import type { BarPass } from '../../matcher/follow';
 import './practice.css';
 
@@ -497,6 +498,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
 
   const setup = (
     <>
+      {midi.remote && <PianoCheck />}
       {!midi.remote && <label>
         Input{' '}
         <select value={midi.selectedId ?? ''} onChange={(e) => midi.select(e.target.value || undefined)} disabled={midi.status !== 'ready'}>

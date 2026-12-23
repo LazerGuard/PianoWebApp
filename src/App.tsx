@@ -1,5 +1,6 @@
 // App shell: top bar, hash routing, global auto-detect banner, and the pages.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { getActiveTab } from './core/activeTab';
 import { loadSettings } from './core/settings';
 import type { PlayedNote, PracticeTask, Song } from './core/types';
 import { refreshTasksAfterSession } from './coach/store';
@@ -51,6 +52,13 @@ export default function App() {
   const link = useLink();
   const sync = useSync();
   useEffect(() => getLink().resume(), []);
+  useEffect(() => midi.manager.followTab(getActiveTab()), [midi.manager]);
+  // Back at the computer after a while: the piano may have slept meanwhile.
+  useEffect(() => {
+    const back = () => document.visibilityState === 'visible' && void midi.manager.renewIfQuiet();
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [midi.manager]);
   // A computer that sends notes to an iPad gets no mouse or keyboard input: keep it from going to sleep while it is played.
   const sending = link.role === 'host' && link.devices > 0;
   const keepAwake = useWakeLock();

@@ -1,5 +1,6 @@
 // Web MIDI input: device listing, remembered device, auto-reconnect, latency-corrected events.
 import { loadSettings, saveSettings } from '../core/settings';
+import type { ActiveTab } from '../core/activeTab';
 import { InputBus, parseMidiMessage, type InputListener } from './events';
 import { attachKeyboardFallback } from './keyboard';
 
@@ -32,6 +33,15 @@ export type MidiSnapshot = {
   /** Set while this device is linked (or linking) to a computer with a piano. */
   remote?: RemotePiano;
 };
+
+/** A piano that has been silent this long may be asleep, or its port dead: renewing the port cannot cut off playing. */
+const QUIET_MS = 30_000;
+/** After this long even a key that still counts as held is no reason to wait: its release may be what got lost. */
+const DEAD_MS = 120_000;
+const CLOSE_WAIT_MS = 1000;
+
+const within = (p: Promise<unknown> | undefined, ms: number) =>
+  Promise.race([Promise.resolve(p).catch(() => undefined), new Promise((r) => setTimeout(r, ms))]);
 
 export const isFirefox = () => typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent);
 
@@ -87,6 +97,11 @@ export class MidiManager {
   private initPromise?: Promise<void>;
   private needsRebind = false;
   private seenPorts = new Set<MIDIInput>();
+  private lastMessageMs = -Infinity; // any message from the piano, on this page's clock
+  private renewing?: Promise<void>;
+  private quiet = false; // hold back state changes while the port is swapped
+  private openFailed = false;
+  private released = false; // another tab has the piano
 
   constructor() {
     const s = loadSettings();
@@ -118,6 +133,7 @@ export class MidiManager {
 
   private set(patch: Partial<MidiSnapshot>) {
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.quiet) return;
     for (const fn of [...this.stateListeners]) fn();
   }
 
@@ -176,16 +192,83 @@ export class MidiManager {
    * In Chrome/Edge this also rescues stale ports; Firefox may still need a restart to see a re-woken device.
    */
   async reconnect(): Promise<void> {
-    if (this.access) {
-      this.access.onstatechange = null;
-      for (const p of this.seenPorts) p.onstatechange = null;
-    }
-    this.seenPorts.clear();
+    await this.renewing;
+    const old = this.attached;
+    this.forgetPorts();
     this.detach();
+    // Without closing it, the browser keeps the old (perhaps dead) connection to the piano and hands it out again.
+    await within(old?.close?.(), CLOSE_WAIT_MS);
     this.access = undefined;
     this.initPromise = undefined;
     this.needsRebind = false;
     await this.init();
+  }
+
+  private forgetPorts() {
+    if (this.access) this.access.onstatechange = null;
+    for (const p of this.seenPorts) p.onstatechange = null;
+    this.seenPorts.clear();
+  }
+
+  /**
+   * After a while without notes: open the piano anew, unnoticed. A piano that went to sleep and woke up can look
+   * connected while nothing it sends arrives, and the browser gives no sign of it.
+   */
+  renewIfQuiet(): Promise<void> {
+    this.renewing ??= this.renew().finally(() => {
+      this.renewing = undefined;
+    });
+    return this.renewing;
+  }
+
+  private async renew() {
+    const old = this.attached;
+    const isQuiet = () => performance.now() - this.lastMessageMs >= (this.held.size ? DEAD_MS : QUIET_MS);
+    if (!old || this.snapshot.status !== 'ready' || !isQuiet()) return;
+    let access = this.access;
+    // Fresh access also gives a fresh list of devices. Firefox might prompt for it, so there only when it is sure not to.
+    if (!isFirefox() || (await midiPermissionGranted())) {
+      try {
+        access = await navigator.requestMIDIAccess({ sysex: false });
+      } catch {
+        // go on with the access we have
+      }
+    }
+    if (!access) return;
+    const renewed = access;
+    if (this.attached !== old || !isQuiet()) return;
+    this.quiet = true;
+    try {
+      this.forgetPorts();
+      this.detach();
+      await within(old.close?.(), CLOSE_WAIT_MS);
+      this.access = renewed;
+      renewed.onstatechange = () => this.refresh();
+      this.refresh();
+      await within((this.attached as MIDIInput | undefined)?.open?.(), CLOSE_WAIT_MS);
+      this.refresh();
+    } finally {
+      this.quiet = false;
+      this.set({});
+    }
+  }
+
+  /** Only the tab in use holds the piano (see core/activeTab). */
+  followTab(tab: ActiveTab): () => void {
+    const update = (owns: boolean) => {
+      if (owns && this.released) {
+        this.released = false;
+        void this.reconnect();
+      } else if (!owns && this.snapshot.status === 'ready' && !this.snapshot.remote && !this.released) {
+        this.released = true;
+        const port = this.attached;
+        this.forgetPorts();
+        this.detach();
+        void within(port?.close?.(), CLOSE_WAIT_MS);
+        this.set({ connected: false });
+      }
+    };
+    return tab.onChange(update);
   }
 
   private static portUp = (i: MIDIInput) => i.state === 'connected' && i.connection !== 'closed';
@@ -194,6 +277,7 @@ export class MidiManager {
     const { selectedId, selectedName } = this.snapshot;
     if (connected || (!selectedId && !selectedName)) return undefined;
     const name = selectedName ?? 'The piano';
+    if (this.openFailed) return `${name} is there but could not be opened. Another program or browser may be using it: close that, then press Reconnect.`;
     if (isFirefox()) {
       return `${name} is not visible. If the piano went to sleep or was switched off and on, Firefox cannot see it again until Firefox is restarted: switch the piano on, quit Firefox completely (all windows) and reopen this page. Chrome or Edge reconnect automatically. You can also press Reconnect.`;
     }
@@ -226,7 +310,7 @@ export class MidiManager {
       this.attach(want, !selectedId && !selectedName);
     }
     if (this.attached && this.attached.state !== 'connected') this.detach();
-    const connected = !!this.attached && MidiManager.portUp(this.attached);
+    const connected = !!this.attached && !this.openFailed && MidiManager.portUp(this.attached);
     this.set({ inputs: infos, connected, deviceHint: this.hintFor(connected) });
   }
 
@@ -235,6 +319,7 @@ export class MidiManager {
     this.attached = input;
     input.onmidimessage = (e: MIDIMessageEvent) => {
       if (!e.data) return;
+      this.lastMessageMs = performance.now();
       const raw = e.timeStamp > 0 ? e.timeStamp : performance.now();
       const ev = parseMidiMessage(e.data, raw, this.snapshot.latencyMs);
       if (!ev) return;
@@ -243,8 +328,16 @@ export class MidiManager {
       this.bus.emit(ev);
     };
     // Opening is implicit when setting onmidimessage, but be explicit (Firefox, and ports that were closed by a sleep).
+    this.openFailed = false;
     try {
-      input.open?.()?.catch(() => undefined);
+      input.open?.()?.then(
+        () => this.attached === input && this.refresh(),
+        () => {
+          if (this.attached !== input) return;
+          this.openFailed = true;
+          this.refresh();
+        },
+      );
     } catch {
       /* ignore */
     }
