@@ -5,6 +5,7 @@ import { isWebMidiSupported } from '../../midi/midiInput';
 import { useMidi } from '../../midi/useMidi';
 import { navigate, routeHref } from '../app/router';
 import { midiStatus } from '../app/status';
+import { SyncPanel } from '../sync/SyncPanel';
 import './link.css';
 
 const QrCode = lazy(() => import('./QrCode'));
@@ -130,9 +131,9 @@ function HostCard({ link }: { link: Extract<LinkState, { role: 'host' }> }) {
           </p>
         </div>
       </div>
+      <SyncPanel />
       <p className="app-muted">
-        Leave this site open and the computer awake; any page of the site is fine. You only pair once: next time, just open the site on both. Songs you
-        imported and your progress stay on each device for now.
+        Leave this site open and the computer awake; any page of the site is fine. You only pair once: next time, just open the site on both.
       </p>
       <div className="app-row">
         <button type="button" className="app-btn" onClick={() => getLink().stop()}>
@@ -166,6 +167,7 @@ function ReceiverCard({ link, lastSongId }: { link: Extract<LinkState, { role: '
           <a className="app-btn" href={routeHref({ page: 'library' })}>Choose a song</a>
         </div>
       )}
+      {connected && <SyncPanel />}
       <p className="app-muted">
         Code {formatCode(link.code)}. This device connects by itself from now on, whenever the site is open on the computer.
       </p>

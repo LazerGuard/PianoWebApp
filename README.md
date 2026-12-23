@@ -57,9 +57,14 @@ on your computer.
 
 Both devices remember the pairing. They must be on the same network; guest Wi-Fi and VPNs often keep devices apart.
 The devices find each other through the public [PeerJS](https://peerjs.com) service, which sees the pairing code and
-network addresses but not the notes: those go directly between the devices (WebRTC, encrypted), and there is no relay
+network addresses but not the notes or songs: those go directly between the devices (WebRTC, encrypted), and there is no relay
 server. Notes carry the computer's time, so a slow moment on the Wi-Fi does not make them count as late. For timing in
 *Play-along*, measure the latency on the iPad as well.
+
+**Sync** (in the Library and on the link page, on either device) brings both devices up to date with each other: imported
+and photographed songs, edits to songs, practice history, tasks and lesson progress. Only what the other device lacks is
+sent, directly between the devices. For a song that was edited on both, the newer version stays; a song imported on both
+becomes one, with the practice history of both.
 
 ### Computer keyboard fallback
 
@@ -111,6 +116,7 @@ src/
   core/              shared types, IndexedDB (Dexie), settings, music helpers, MusicXML <-> Song
   midi/              Web MIDI input, keyboard fallback, latency calibration, useMidi hook
   link/              piano on another computer: pairing, WebRTC link, clock sync
+  sync/              combining the libraries of two linked devices
   matcher/           note matcher (wait / play-along), follow-mode bar scoring, Web Worker client, session recorder
   library/           library store, MusicXML / MIDI import, built-in catalog (catalog/*.ts)
   photo/             photo import: image preparation, Claude request, checks, conversion to Song
@@ -142,4 +148,5 @@ src/
   coach has no voice control: it would not work in Firefox, and the microphone would hear the piano.
 - Data lives in this browser's IndexedDB only: clearing site data deletes it, so use *Back up library*.
 - Safari (macOS and iOS) has no Web MIDI; use the link to a computer, or the computer keyboard.
-- Linked devices do not share imported songs, settings or progress yet: use *Back up library* to copy them over.
+- *Sync* combines both devices and never deletes: a song deleted on one device only comes back from the other. Settings and
+  the API key are not synced.

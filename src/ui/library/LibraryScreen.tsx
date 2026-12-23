@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { db as defaultDb, type PianoDb } from '../../core/db';
 import type { Song, SongSource } from '../../core/types';
 import { seedCatalog } from '../../library/catalog';
@@ -12,6 +12,10 @@ import './LibraryScreen.css';
 export type LibraryScreenProps = {
   onPractise(song: Song): void;
   onAddFromPhoto?(): void;
+  /** Shown under the header, e.g. the Sync button. */
+  panel?: ReactNode;
+  /** Change to read the library again after it was changed from outside. */
+  version?: unknown;
   /** Database to use (defaults to the app database); handy for tests. */
   db?: PianoDb;
 };
@@ -24,7 +28,7 @@ const SOURCE_LABEL: Record<SongSource, string> = { catalog: 'Built-in', musicxml
 
 let msgId = 0;
 
-export function LibraryScreen({ onPractise, onAddFromPhoto, db = defaultDb }: LibraryScreenProps) {
+export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db = defaultDb }: LibraryScreenProps) {
   const [songs, setSongs] = useState<Song[] | null>(null);
   const [stats, setStats] = useState<Record<string, SongStats>>({});
   const [search, setSearch] = useState('');
@@ -63,6 +67,13 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, db = defaultDb }: Li
     })();
     return () => { cancelled = true; };
   }, [db, refresh, say]);
+
+  const seenVersion = useRef(version);
+  useEffect(() => {
+    if (seenVersion.current === version) return;
+    seenVersion.current = version;
+    refresh().catch((e) => say('error', `Could not open the library: ${(e as Error).message}`));
+  }, [version, refresh, say]);
 
   const handleFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -166,6 +177,8 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, db = defaultDb }: Li
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void handleRestore(f); }}
         />
       </header>
+
+      {panel}
 
       <p className="lib-hint">
         Import MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid) files with the button above, or drop them anywhere on this page.

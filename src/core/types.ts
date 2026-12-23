@@ -38,6 +38,7 @@ export type Song = {
   measures: Measure[];
   notes: ScoreNote[]; // sorted by onsetBeats, then pitch
   createdAt?: string;
+  updatedAt?: string; // last saved or edited by the user; a sync between devices keeps the newer version
   licence?: string; // catalog provenance note
 };
 
