@@ -1,7 +1,7 @@
 # Piano Practice
 
 A browser app for practising the piano with a digital piano plugged in over USB (Web MIDI). It shows the
-sheet music and a falling-notes piano roll, judges every note you play, saves each practice session, and
+sheet music or a falling-notes piano roll, judges every note you play, saves each practice session, and
 turns your mistakes into small practice tasks. Everything runs in the browser; your songs and history stay
 on your computer.
 
@@ -20,7 +20,7 @@ on your computer.
   and after a short pause you can simply start another piece from your library.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
-  hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) and piano roll.
+  hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) or falling notes (*Settings → Read from*; sheet music by default).
 - **Library** – 21 built-in pieces and exercises (levels 1–5), import of MusicXML (`.musicxml`, `.xml`,
   `.mxl`) and MIDI (`.mid`) files, search and filters, export to MusicXML, backup and restore.
 - **Add from photo** – photograph printed sheet music; Claude reads it, you check and fix each bar (with

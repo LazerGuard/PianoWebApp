@@ -74,6 +74,8 @@
 .pr-dots span.on { background: #15803d; }
 .pr-screen { position: relative; }
 .pr-count { position: absolute; z-index: 10; left: 50%; bottom: 84px; transform: translateX(-50%); display: grid; place-items: center; width: 140px; height: 140px; border-radius: 50%; background: rgba(29, 78, 216, 0.88); color: #fff; font-size: 96px; font-weight: 700; pointer-events: none; }
+/* No roll to cover: next to the score, clear of the music */
+.pr-view-sheet .pr-count { bottom: auto; top: 68px; left: 62%; width: 68px; height: 68px; font-size: 48px; }
 
 /* Music */
 .pr-sheet { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 120px; max-height: 55vh; overflow: auto; position: relative; }
