@@ -2,6 +2,7 @@
 // receives into the app's normal input stream.
 import type { DataConnection, Peer } from 'peerjs';
 import type { MidiManager } from '../midi/midiInput';
+import { SyncSession, type SyncState } from '../sync/session';
 import { loadPeer, peerIdOf, peerOptions } from './peer';
 import { ClockSync, parseHostMessage, type ReceiverMessage } from './protocol';
 
@@ -22,6 +23,7 @@ const RETRY_MAX_MS = 15_000;
 export class LinkReceiver {
   private peer?: Peer;
   private conn?: DataConnection;
+  private syncSession?: SyncSession;
   private attempt = 0; // events of an earlier attempt are ignored
   private stopped = false;
   private connected = false;
@@ -37,11 +39,13 @@ export class LinkReceiver {
   private readonly code: string;
   private readonly midi: MidiManager;
   private readonly onState: (s: ReceiverState) => void;
+  private readonly onSync: (s: SyncState) => void;
 
-  constructor(code: string, midi: MidiManager, onState: (s: ReceiverState) => void) {
+  constructor(code: string, midi: MidiManager, onState: (s: ReceiverState) => void, onSync: (s: SyncState) => void) {
     this.code = code;
     this.midi = midi;
     this.onState = onState;
+    this.onSync = onSync;
     document.addEventListener('visibilitychange', this.onVisible);
     window.addEventListener('online', this.onVisible);
     void this.connect();
@@ -53,6 +57,10 @@ export class LinkReceiver {
     window.removeEventListener('online', this.onVisible);
     this.teardown();
     this.midi.setRemote(undefined);
+  }
+
+  sync() {
+    this.syncSession?.start();
   }
 
   /** Back from the lock screen: the connection has often died without a word, so find out at once. */
@@ -81,6 +89,8 @@ export class LinkReceiver {
     this.retryTimer = undefined;
     this.connected = false;
     this.pings.clear();
+    this.syncSession?.dispose();
+    this.syncSession = undefined;
     this.conn?.close();
     this.peer?.destroy();
     this.conn = undefined;
@@ -134,6 +144,7 @@ export class LinkReceiver {
         if (!current()) return;
         clearTimeout(this.timeout);
         this.connected = true;
+        this.syncSession = new SyncSession((m) => void conn.send(m), this.onSync);
         this.problem = undefined;
         this.retryMs = RETRY_MIN_MS;
         this.lastHeard = performance.now();
@@ -160,6 +171,10 @@ export class LinkReceiver {
 
   private receive(x: unknown) {
     const now = performance.now();
+    if (this.syncSession?.receive(x)) {
+      this.lastHeard = now;
+      return;
+    }
     const m = parseHostMessage(x);
     if (!m) return;
     this.lastHeard = now;

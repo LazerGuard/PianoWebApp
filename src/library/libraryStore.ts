@@ -16,7 +16,7 @@ export async function getSong(id: string, d: PianoDb = defaultDb): Promise<Song 
 }
 
 export async function saveSong(song: Song, d: PianoDb = defaultDb): Promise<Song> {
-  const s = { ...song, createdAt: song.createdAt ?? new Date().toISOString() };
+  const s = { ...song, createdAt: song.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString() };
   await d.songs.put(s);
   return s;
 }
@@ -48,6 +48,7 @@ export async function updateSong(id: string, changes: SongChanges, d: PianoDb = 
     if (![1, 2, 3, 4, 5].includes(changes.level)) throw new Error('Level must be 1 to 5.');
     patch.level = changes.level;
   }
+  patch.updatedAt = new Date().toISOString();
   const n = await d.songs.update(id, patch);
   if (!n && !(await d.songs.get(id))) throw new Error('Song not found.');
   return (await d.songs.get(id))!;
