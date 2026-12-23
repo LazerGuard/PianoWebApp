@@ -43,6 +43,8 @@ export type MatcherState = {
   expected: ScoreNote[];
   /** Wait mode: pitches of `expected` not played yet. Play-along: same as expected pitches. */
   pendingPitches: number[];
+  /** Practising one hand: score notes of the other hand played along in the current pass. Shown, not judged. */
+  otherPlayed: string[];
   lastTimeMs: number;
 };
 
@@ -414,6 +416,8 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
 
   const lastComplete = () => passes.reduce((a, p) => (p.complete ? p.pass : a), -1);
 
+  const otherIn = (p: number) => [...otherPlayed].filter((k) => k.startsWith(`${p}:`)).map((k) => k.slice(`${p}:`.length));
+
   const getState = (): MatcherState => {
     if (mode === 'wait' || mode === 'free') {
       const chord = waitFinished ? [] : (chords[chordIdx] ?? []);
@@ -421,7 +425,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
       return {
         mode, started, finished: mode === 'wait' && waitFinished, pass: waitPass, lastComplete: lastComplete(), cursor: chordIdx,
         measure: chord[0]?.measure ?? (waitFinished ? toBar : fromBar), beat, expected: chord,
-        pendingPitches: [...pending.keys()].sort((a, b) => a - b), lastTimeMs: lastTime,
+        pendingPitches: [...pending.keys()].sort((a, b) => a - b), otherPlayed: otherIn(waitPass), lastTimeMs: lastTime,
       };
     }
     advanceFirstOpen();
@@ -432,7 +436,7 @@ export function createMatcher(song: Song, settings: SessionSettings, opts: Match
     return {
       mode, started, finished, pass: passAt(lastTime), lastComplete: lastComplete(), cursor: firstOpen,
       measure: Math.min(toBar, Math.max(fromBar, measureAtBeat(song, beat))), beat, expected: chord,
-      pendingPitches: chord.map((n) => n.pitch), lastTimeMs: lastTime,
+      pendingPitches: chord.map((n) => n.pitch), otherPlayed: otherIn(passAt(lastTime)), lastTimeMs: lastTime,
     };
   };
 

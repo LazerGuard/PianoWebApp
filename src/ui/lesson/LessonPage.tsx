@@ -53,6 +53,7 @@ export function LessonPage({ song }: { song: Song }) {
   const voiceRef = useRef(voiceOn);
   const pickingRef = useRef(false);
   const pressed = useRef(new Set<number>());
+  const [down, setDown] = useState<readonly number[]>([]);
   const viewRef = useRef<LessonView | undefined>(undefined);
   const keepAwake = useWakeLock();
   const readFrom = loadSettings().readFrom;
@@ -73,6 +74,7 @@ export function LessonPage({ song }: { song: Song }) {
     if (e.type === 'noteon') {
       keepAwake();
       pressed.current.add(e.note.pitch);
+      setDown([...pressed.current]);
       if (pickingRef.current) {
         pickingRef.current = false;
         setPickingKey(false);
@@ -80,7 +82,10 @@ export function LessonPage({ song }: { song: Song }) {
         saveSettings({ coachKey: e.note.pitch });
         return;
       }
-    } else if (e.type === 'noteoff') pressed.current.delete(e.pitch);
+    } else if (e.type === 'noteoff') {
+      pressed.current.delete(e.pitch);
+      setDown([...pressed.current]);
+    }
     runner.current?.input(e);
   }, [keepAwake]);
   const midi = useMidi(onInput);
@@ -202,7 +207,7 @@ export function LessonPage({ song }: { song: Song }) {
           <p className="ls-now" data-testid="lesson-step">
             <strong>{HANDS[step.hands]}</strong> · {bars} · {how}{step.reps > 1 ? ' · 2×' : ''}
           </p>
-          {addOther && <p className="ls-other">Add the {step.hands === 'R' ? 'left' : 'right'} hand whenever you like. It is not marked wrong.</p>}
+          {addOther && <p className="ls-other">Add the {step.hands === 'R' ? 'left' : 'right'} hand whenever you like. It is not scored.</p>}
           <p className="ls-words">{say}</p>
         </div>
         {view.last && (
@@ -232,7 +237,7 @@ export function LessonPage({ song }: { song: Song }) {
       {problem && <p className="ls-warn" role="alert">{problem}</p>}
       {showSheet && <SheetMusicView song={song} cursorBeat={view.beat} noteStatus={view.noteStatus} wrongNotes={view.wrongNotes} colourEpoch={view.epoch} zoom={loadSettings().sheetZoom} highlight={step.bars} />}
       {showRoll && <PianoRollView song={song} hands={step.hands} getFrame={getFrame} loop={step.bars as [number, number]} />}
-      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} />}
+      {!showRoll && <KeyHint song={song} keys={phase === 'ready' || phase === 'speaking' || phase === 'listening' || view.stuck ? view.expected : []} strong={view.stuck} pressed={down} wrong={view.wrongNotes.filter((w) => w.offMs === undefined).map((w) => w.pitch)} />}
     </div>
   );
 }
