@@ -12,11 +12,14 @@ export type AppSettings = {
   keyboardFallback?: boolean; // computer-keyboard input on (default true)
   readFrom: ReadFrom; // what the Practise page shows
   sheetZoom: number; // size of the sheet music, 1 = 100 %
+  coachVoice: boolean; // the lesson coach speaks
+  coachKey?: number; // MIDI pitch of the key that gives the lesson coach commands (default: the lowest key)
+  coachKeyExplained?: boolean;
   autoOpenDetected?: boolean; // open a confidently recognised song automatically (default true)
 };
 
 const KEY = 'piano-practice-settings';
-const DEFAULTS: AppSettings = { latencyMs: 0, aiCoaching: false, timingWindowScale: 1, readFrom: 'sheet', sheetZoom: 1.05 };
+const DEFAULTS: AppSettings = { latencyMs: 0, aiCoaching: false, timingWindowScale: 1, readFrom: 'sheet', sheetZoom: 1.05, coachVoice: true };
 
 export function loadSettings(): AppSettings {
   try {

@@ -21,10 +21,11 @@ export async function saveSong(song: Song, d: PianoDb = defaultDb): Promise<Song
   return s;
 }
 
-/** Delete a song together with its practice sessions and tasks. */
+/** Delete a song together with its practice sessions, tasks and lesson progress. */
 export async function deleteSong(id: string, d: PianoDb = defaultDb): Promise<void> {
-  await d.transaction('rw', d.songs, d.sessions, d.tasks, async () => {
+  await d.transaction('rw', d.songs, d.sessions, d.tasks, d.lessons, async () => {
     await d.songs.delete(id);
+    await d.lessons.delete(id);
     await d.sessions.where('songId').equals(id).delete();
     await d.tasks.where('songId').equals(id).delete();
   });
@@ -169,6 +170,7 @@ export async function importLibrary(input: string | LibraryExport | Blob, d: Pia
     songs: x.songs.filter((s) => s && typeof s.id === 'string' && Array.isArray(s.notes)),
     sessions: (x.sessions ?? []).filter((s) => s && typeof s.id === 'string'),
     tasks: (x.tasks ?? []).filter((t) => t && typeof t.id === 'string'),
+    lessons: (x.lessons ?? []).filter((l) => l && typeof l.songId === 'string' && Array.isArray(l.sections)),
   };
   await importAll(clean, d);
   return { songs: clean.songs.length, sessions: clean.sessions.length, tasks: clean.tasks.length };

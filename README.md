@@ -18,6 +18,11 @@ on your computer.
   starts it over. Each clean repeat counts towards a coach task, and finishing a task loads the next one. *Speed up*
   raises the tempo by 5 % after each clean repeat. In Follow mode, a hand that is not playing is not marked as missed,
   and after a short pause you can simply start another piece from your library.
+- **Lesson with the coach** – one click on the Practise page, then hands stay on the piano. The coach says out loud what to
+  do, counts in, listens, and picks the next exercise: first a look at what you can do, then one hand at a time, the
+  metronome, both hands, back to the one or two bars that were shaky, and at the end the whole piece up to full tempo. When
+  something falls apart it plays the part for you. Tapping the lowest key (or another key you choose) once, twice or three times
+  means *play it for me*, *easier* or *move on*. Progress is kept, so the next lesson starts with what you learned.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) or falling notes (*Settings → Read from*; sheet music by default).
@@ -88,8 +93,12 @@ npm run preview    # serve dist/
 To test the iPad link without the public PeerJS service, run a local [PeerServer](https://github.com/peers/peerjs-server)
 and set `VITE_PEER_SERVER=host:port` when building.
 
+The lesson coach's sentences are recorded files in `public/voice` (Kokoro 82M, Apache 2.0, voice `af_heart`). After changing a
+text in `src/lesson/speech.ts`, run `scripts/voice/record.py` (instructions at the top of the file); a test fails until
+texts and recordings match.
+
 The build uses `base: './'` and hash routing (`#/library`, `#/practise/<songId>?bar=N`,
-`#/progress/<songId>`, `#/settings`, `#/photo`, `#/link/<code>`), so `dist/` works from any sub-path, e.g. GitHub Pages at
+`#/progress/<songId>`, `#/lesson/<songId>`, `#/settings`, `#/photo`, `#/link/<code>`), so `dist/` works from any sub-path, e.g. GitHub Pages at
 `https://<user>.github.io/PianoWebApp/`. `.github/workflows/deploy.yml` tests, builds and deploys to GitHub
 Pages on every push to `main` (or by hand from the Actions tab). In the repository settings, set
 *Pages → Source* to *GitHub Actions*.
@@ -106,9 +115,11 @@ src/
   library/           library store, MusicXML / MIDI import, built-in catalog (catalog/*.ts)
   photo/             photo import: image preparation, Claude request, checks, conversion to Song
   detect/            song / position detection (index, alignment, tracker)
+  lesson/            lesson coach: decisions (engine), grading, runner, spoken lines; testing/ simulates learners
   coach/             bar statistics, task rules, task store, AI plan
   ui/app/            shell pages: Practise, Tasks & progress, Settings; router; shell CSS (app.css)
   ui/practice/       PracticeScreen, sheet music view, piano roll, metronome
+  ui/lesson/         lesson page, recorded voice, piano sound for the coach's examples
   ui/link/           pairing page (QR code, code entry, link status)
   ui/library/        LibraryScreen
   ui/photo/          PhotoImportScreen, crop and bar editors, API key settings
@@ -127,6 +138,8 @@ src/
   it then shows the alternatives.
 - Practising "from a bar" uses a bar loop (the practice screen always starts at the first bar of the loop
   or of the piece).
+- Lessons: the coach's choices were checked with simulated learners only (`src/lesson/testing`), not with real students. The
+  coach has no voice control: it would not work in Firefox, and the microphone would hear the piano.
 - Data lives in this browser's IndexedDB only: clearing site data deletes it, so use *Back up library*.
 - Safari (macOS and iOS) has no Web MIDI; use the link to a computer, or the computer keyboard.
 - Linked devices do not share imported songs, settings or progress yet: use *Back up library* to copy them over.
