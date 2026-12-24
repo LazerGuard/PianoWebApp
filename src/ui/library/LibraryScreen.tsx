@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { db as defaultDb, type PianoDb } from '../../core/db';
+import { loadSettings, saveSettings } from '../../core/settings';
 import type { Song, SongSource } from '../../core/types';
 import { loadCatalogEntries, seedCatalog } from '../../library/catalog';
 import {
@@ -42,6 +43,7 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
   const [source, setSource] = useState<SourceFilter>('all');
   const [sort, setSort] = useState<SortKey>('title');
   const [tags, setTags] = useState<string[]>([]);
+  const [showNotes, setShowNotes] = useState(() => loadSettings().libraryNotes ?? true);
   const [moreTags, setMoreTags] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
@@ -245,6 +247,10 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
             <option value="added">Recently added</option>
           </select>
         </label>
+        <label className="lib-select lib-check">
+          <input type="checkbox" checked={showNotes} onChange={(e) => { setShowNotes(e.target.checked); saveSettings({ libraryNotes: e.target.checked }); }} />
+          Show sheet music
+        </label>
       </div>
 
       {known.length > 0 && (
@@ -270,7 +276,7 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
         <ul className="lib-grid">
           {visible.map((s) => (
             <SongCard
-              key={s.id} song={s} stats={stats[s.id]} onPractise={onPractise}
+              key={s.id} song={s} stats={stats[s.id]} onPractise={onPractise} showNotes={showNotes}
               knownTags={known} chosenTags={chosen} onTagClick={toggleTag}
               onTags={async (t) => { await setSongTags(s.id, t, db); await refresh(); }}
               onUpdate={async (changes) => { await updateSong(s.id, changes, db); await refresh(); }}
@@ -290,6 +296,7 @@ type CardProps = {
   song: Song;
   stats?: SongStats;
   onPractise(song: Song): void;
+  showNotes: boolean;
   knownTags: string[];
   chosenTags: string[];
   onTagClick(tag: string): void;
@@ -299,7 +306,7 @@ type CardProps = {
   onError(text: string): void;
 };
 
-function SongCard({ song, stats, onPractise, knownTags, chosenTags, onTagClick, onTags, onUpdate, onDelete, onError }: CardProps) {
+function SongCard({ song, stats, onPractise, showNotes, knownTags, chosenTags, onTagClick, onTags, onUpdate, onDelete, onError }: CardProps) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
   const [title, setTitle] = useState(song.title);
   const [tempo, setTempo] = useState(String(song.tempoBpm));
@@ -340,7 +347,10 @@ function SongCard({ song, stats, onPractise, knownTags, chosenTags, onTagClick, 
   return (
     <li className="lib-card">
       <div className="lib-card-main">
-        <h2 className="lib-card-title" title={song.title}>{song.title}</h2>
+        <div className="lib-card-head">
+          <h2 className="lib-card-title" title={song.title}>{song.title}</h2>
+          {!showNotes && <SongPreview song={song} notes={false} />}
+        </div>
         {song.composer && <p className="lib-card-composer">{song.composer}</p>}
         <div className="lib-badges">
           {song.level ? <span className={`lib-badge lib-badge--level lib-level-${song.level}`}>Level {song.level}</span> : null}
@@ -354,7 +364,7 @@ function SongCard({ song, stats, onPractise, knownTags, chosenTags, onTagClick, 
           <span>Best: <strong>{formatPercent(stats?.bestAccuracy)}</strong></span>
           <span>{formatLastPractised(stats?.lastPractised)}</span>
         </p>
-        <SongPreview song={song} />
+        {showNotes && <SongPreview song={song} />}
         <TagRow song={song} known={knownTags} chosen={chosenTags} onTagClick={onTagClick} onTags={onTags} onError={onError} />
       </div>
 

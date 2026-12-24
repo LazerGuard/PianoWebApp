@@ -9,7 +9,8 @@ const HOVER_MS = 450;
 /** Where the playing position stands in the visible part, from the left. */
 const PLAY_AT = 0.3;
 
-export function SongPreview({ song }: { song: Song }) {
+/** With `notes` off it is only a small play button. */
+export function SongPreview({ song, notes = true }: { song: Song; notes?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -36,7 +37,7 @@ export function SongPreview({ song }: { song: Song }) {
   }, []);
 
   useEffect(() => {
-    if (!near) return;
+    if (!near || !notes) return;
     let here = true;
     setFailed(false);
     getStrip(song, () => here).then(
@@ -52,7 +53,7 @@ export function SongPreview({ song }: { song: Song }) {
     };
     // only the notation matters: a new title or tag must not draw it again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [near, song.id, song.musicXml]);
+  }, [near, notes, song.id, song.musicXml]);
 
   useEffect(() => {
     stripRef.current = strip;
@@ -120,7 +121,7 @@ export function SongPreview({ song }: { song: Song }) {
 
   const onMove = (e: PointerEvent) => {
     // Not when the page scrolls under a mouse that rests.
-    if (e.pointerType !== 'mouse' || e.buttons || hoverOff.current || (!e.movementX && !e.movementY)) return;
+    if (!notes || e.pointerType !== 'mouse' || e.buttons || hoverOff.current || (!e.movementX && !e.movementY)) return;
     if (preview.current || starting.current) return;
     clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => void play(true), HOVER_MS);
@@ -140,13 +141,13 @@ export function SongPreview({ song }: { song: Song }) {
   };
 
   return (
-    <div className={`lib-preview${playing ? ' lib-preview--on' : ''}`} ref={rootRef} onPointerMove={onMove} onPointerLeave={onLeave}>
+    <div className={`lib-preview${notes ? '' : ' lib-preview--small'}${playing ? ' lib-preview--on' : ''}`} ref={rootRef} onPointerMove={onMove} onPointerLeave={onLeave}>
       <button type="button" className="lib-play" aria-label={`${playing ? 'Stop' : 'Listen to'} ${song.title}`} title={playing ? 'Stop' : 'Listen'} onClick={toggle}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
           {playing ? <rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /> : <path d="M4 2.5v11l9.5-5.5z" fill="currentColor" />}
         </svg>
       </button>
-      <div
+      {notes && <div
         className="lib-strip" ref={boxRef} data-testid="strip" onClick={toggle}
         onWheel={(e) => { if (e.deltaX || e.shiftKey) letGo(); }}
         onPointerDown={(e) => {
@@ -165,7 +166,7 @@ export function SongPreview({ song }: { song: Song }) {
         ) : (
           <p className="lib-strip-note">{failed ? 'The notation could not be drawn.' : 'Loading notes…'}</p>
         )}
-      </div>
+      </div>}
       {blocked && <span className="lib-strip-hint" role="status">Click to hear it</span>}
     </div>
   );

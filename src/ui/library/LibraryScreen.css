@@ -148,6 +148,12 @@
 .lib-tag--add { border-style: dashed; color: var(--lib-muted); }
 .lib-tag-entry { display: flex; flex: 1 1 100%; min-width: 0; gap: 6px; }
 .lib-tag-entry input { flex: 1 1 0; width: 0; min-width: 0; font: inherit; font-size: 0.9rem; padding: 5px 8px; border: 1px solid var(--lib-border); border-radius: 6px; }
+/* Sheet music hidden: only the play button, beside the title */
+.lib-preview--small { flex: none; margin: -4px 0 0; border: 0; background: none; overflow: visible; }
+.lib-preview--small .lib-play { margin: 0; }
+.lib-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.lib-check { cursor: pointer; min-height: 34px; }
+.lib-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--lib-accent); }
 @media (pointer: coarse) {
   .lib-tag-entry input { font-size: 16px; } /* iPads zoom the page in for smaller text */
   .lib-tag, .lib-chip, .lib-link { min-height: 34px; }

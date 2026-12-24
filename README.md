@@ -32,7 +32,8 @@ on your computer.
 - **Library** – 21 built-in pieces and exercises (levels 1–5), import of MusicXML (`.musicxml`, `.xml`,
   `.mxl`) and MIDI (`.mid`) files, search and filters, export to MusicXML, backup and restore.
   Each song shows its notation as one scrolling line. Rest the mouse on it, or click or tap it, to hear the song while the
-  notes scroll along; move the line first to hear it from there. Add your own tags to songs and filter by them.
+  notes scroll along; move the line first to hear it from there.
+  Untick *Show sheet music* for smaller cards with just a play button. Add your own tags to songs and filter by them.
 - **Add from photo** – photograph printed sheet music; Claude reads it, you check and fix each bar (with
   playback) and save it as a song.
 - **Song detection** – just start playing: the app recognises which piece and which bar you are playing

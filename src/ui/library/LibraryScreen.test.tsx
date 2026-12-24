@@ -117,6 +117,28 @@ describe('LibraryScreen', () => {
     await act(async () => root.unmount());
   });
 
+  it('hides the sheet music, keeps the play button and remembers it', async () => {
+    const db = new PianoDb('test-' + Math.random());
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const open = async () => {
+      const root = createRoot(el);
+      await act(async () => root.render(<LibraryScreen onPractise={() => {}} db={db} />));
+      await waitFor(() => !!el.querySelector('.lib-card'));
+      return root;
+    };
+    let root = await open();
+    expect(el.querySelectorAll('.lib-strip')).toHaveLength(1);
+    await act(async () => el.querySelector<HTMLInputElement>('.lib-check input')!.click());
+    expect(el.querySelectorAll('.lib-strip')).toHaveLength(0);
+    expect(el.querySelectorAll('.lib-play')).toHaveLength(1);
+    await act(async () => root.unmount());
+    root = await open();
+    expect(el.querySelectorAll('.lib-strip')).toHaveLength(0);
+    await act(async () => root.unmount());
+    localStorage.clear();
+  });
+
   it('formats last practised dates', () => {
     const now = new Date('2026-05-10T12:00:00');
     expect(formatLastPractised(undefined, now)).toBe('Not practised yet');
