@@ -34,9 +34,12 @@ export async function deleteSong(id: string, d: PianoDb = defaultDb): Promise<vo
 
 export type SongChanges = { title?: string; tempoBpm?: number; level?: number };
 
-/** Replace the tags of a song. */
-export async function setSongTags(id: string, tags: string[], d: PianoDb = defaultDb): Promise<void> {
-  const n = await d.songs.update(id, { tags: cleanTags(tags), tagsUpdatedAt: new Date().toISOString() });
+/** Change the tags of a song, starting from the stored ones, so that quick changes in a row all count. */
+export async function changeSongTags(id: string, change: (tags: string[]) => string[], d: PianoDb = defaultDb): Promise<void> {
+  const n = await d.songs.where('id').equals(id).modify((s) => {
+    s.tags = cleanTags(change(s.tags ?? []));
+    s.tagsUpdatedAt = new Date().toISOString();
+  });
   if (!n) throw new Error('Song not found.');
 }
 

@@ -37,7 +37,9 @@ function union<T>(a: T[], b: T[], key: (x: T) => string, choose: (x: T, y: T) =>
   return out;
 }
 
-const songChanged = (s: Song) => s.updatedAt ?? s.createdAt ?? '';
+/** When the song itself was last edited. A built-in song without updatedAt never was: its createdAt only tells when
+ *  this device first loaded the catalog, and it is here because it has tags. */
+const songChanged = (s: Song) => s.updatedAt ?? (s.source === 'catalog' ? '' : (s.createdAt ?? ''));
 /** Tags are edited apart from the rest of the song: the newer tags win, whichever copy has the newer title or tempo. */
 const withTags = (s: Song, t: Song): Song => (t.tagsUpdatedAt === undefined || t === s ? s : { ...s, tags: t.tags, tagsUpdatedAt: t.tagsUpdatedAt });
 const older = (a: Song, b: Song) => ((a.createdAt ?? '') === (b.createdAt ?? '') ? a.id < b.id : (a.createdAt ?? '') < (b.createdAt ?? ''));
@@ -92,7 +94,7 @@ export function mergeLibraries(a: SyncData, b: SyncData): Merged {
   const songs = union(mapSongs(a.songs), mapSongs(b.songs), (s) => s.id, (x, y) => {
     const s = withTags(pick(x, y, songChanged), pick(x, y, (t) => t.tagsUpdatedAt ?? ''));
     const createdAt = [x.createdAt, y.createdAt].filter((c) => c !== undefined).sort()[0];
-    return createdAt === undefined || createdAt === s.createdAt ? s : { ...s, createdAt, updatedAt: songChanged(s) };
+    return createdAt === undefined || createdAt === s.createdAt ? s : { ...s, createdAt, ...(songChanged(s) ? { updatedAt: songChanged(s) } : {}) };
   });
   // The jumps are added to a session just after it was saved.
   const sessions = union(mapped(a.sessions), mapped(b.sessions), (s) => s.id, (x, y) => pick(x, y, (s) => (s.jumps?.length ?? 0) + s.matches.length));

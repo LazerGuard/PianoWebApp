@@ -5,7 +5,7 @@ import type { Song, SongSource } from '../../core/types';
 import { loadCatalogEntries, seedCatalog } from '../../library/catalog';
 import {
   deleteSong, downloadLibraryBackup, exportSongMusicXml, IMPORT_EXTENSIONS, importFiles, importLibrary, listSongs,
-  setSongTags, songStats, updateSong, type SongStats,
+  changeSongTags, songStats, updateSong, type SongStats,
 } from '../../library/libraryStore';
 import { allTags, hasTag, MAX_TAG_LENGTH, parseTags } from '../../library/tags';
 import { formatLastPractised, formatPercent } from './format';
@@ -55,8 +55,11 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
     setMessages((m) => [...m, { id: ++msgId, kind, text }]);
   }, []);
 
+  const refreshes = useRef(0);
   const refresh = useCallback(async () => {
+    const mine = ++refreshes.current;
     const [s, st] = await Promise.all([listSongs(db), songStats(db)]);
+    if (mine !== refreshes.current) return; // a later reading is on its way
     setSongs(s);
     setStats(st);
   }, [db]);
@@ -278,7 +281,7 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
             <SongCard
               key={s.id} song={s} stats={stats[s.id]} onPractise={onPractise} showNotes={showNotes}
               knownTags={known} chosenTags={chosen} onTagClick={toggleTag}
-              onTags={async (t) => { await setSongTags(s.id, t, db); await refresh(); }}
+              onTags={async (change) => { await changeSongTags(s.id, change, db); await refresh(); }}
               onUpdate={async (changes) => { await updateSong(s.id, changes, db); await refresh(); }}
               onDelete={async () => { await deleteSong(s.id, db); say('ok', `Deleted “${s.title}”.`); await refresh(); }}
               onError={(text) => say('error', text)}
@@ -300,7 +303,7 @@ type CardProps = {
   knownTags: string[];
   chosenTags: string[];
   onTagClick(tag: string): void;
-  onTags(tags: string[]): Promise<void>;
+  onTags(change: TagChange): Promise<void>;
   onUpdate(changes: { title?: string; tempoBpm?: number; level?: number }): Promise<void>;
   onDelete(): Promise<void>;
   onError(text: string): void;
@@ -410,12 +413,14 @@ function SongCard({ song, stats, onPractise, showNotes, knownTags, chosenTags, o
   );
 }
 
+type TagChange = (tags: string[]) => string[];
+
 type TagRowProps = {
   song: Song;
   known: string[];
   chosen: string[];
   onTagClick(tag: string): void;
-  onTags(tags: string[]): Promise<void>;
+  onTags(change: TagChange): Promise<void>;
   onError(text: string): void;
 };
 
@@ -423,16 +428,21 @@ type TagRowProps = {
 function TagRow({ song, known, chosen, onTagClick, onTags, onError }: TagRowProps) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
+  const input = useRef<HTMLInputElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const tags = song.tags ?? [];
   const unused = known.filter((t) => !hasTag(song, t));
   const listId = `tags-${song.id}`;
 
-  const save = (next: string[]) => onTags(next).catch((e) => onError(`Could not change the tags of “${song.title}”: ${(e as Error).message}`));
+  const save = (change: TagChange) => onTags(change).catch((e) => onError(`Could not change the tags of “${song.title}”: ${(e as Error).message}`));
   const add = async () => {
     const more = parseTags(text, known);
     setText('');
-    if (more.length) await save([...tags, ...more]);
+    if (more.length) await save((now) => [...now, ...more]);
+  };
+  const remove = (tag: string, button: HTMLElement) => {
+    if (document.activeElement === button) input.current?.focus(); // the button is about to go
+    void save((now) => now.filter((x) => x !== tag));
   };
   const done = async () => {
     await add();
@@ -454,11 +464,11 @@ function TagRow({ song, known, chosen, onTagClick, onTags, onError }: TagRowProp
   return (
     <form className="lib-tags" onSubmit={(e) => { e.preventDefault(); void (text.trim() ? add() : done()); }}>
       {tags.map((t) => (
-        <button key={t} type="button" className="lib-tag" aria-label={`Remove tag ${t}`} onClick={() => void save(tags.filter((x) => x !== t))}>{t} <span aria-hidden>×</span></button>
+        <button key={t} type="button" className="lib-tag" aria-label={`Remove tag ${t}`} onClick={(e) => remove(t, e.currentTarget)}>{t} <span aria-hidden>×</span></button>
       ))}
       <span className="lib-tag-entry">
         <input
-          autoFocus value={text} maxLength={MAX_TAG_LENGTH * 4} list={listId} placeholder="New tag" aria-label={`New tag for ${song.title}`} enterKeyHint="done" autoComplete="off"
+          ref={input} autoFocus value={text} maxLength={MAX_TAG_LENGTH * 4} list={listId} placeholder="New tag" aria-label={`New tag for ${song.title}`} enterKeyHint="done" autoComplete="off"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { setText(''); setEditing(false); } }}
         />

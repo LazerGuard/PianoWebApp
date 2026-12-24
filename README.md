@@ -70,7 +70,7 @@ server. Notes carry the computer's time, so a slow moment on the Wi-Fi does not 
 **Sync** (in the Library and on the link page, on either device) brings both devices up to date with each other: imported
 and photographed songs, edits to songs, practice history, tasks and lesson progress. Only what the other device lacks is
 sent, directly between the devices. For a song that was edited on both, the newer version stays (tags count on their own, so a new
-tag on one device and a new title on the other are both kept); a song imported on both
+tag on one device and a new title on the other are both kept; if the tags of one song changed on both, the newer list stays); a song imported on both
 becomes one, with the practice history of both.
 
 ### Computer keyboard fallback
