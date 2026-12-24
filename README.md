@@ -31,6 +31,8 @@ on your computer.
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) or falling notes (*Settings → Read from*; sheet music by default).
 - **Library** – 21 built-in pieces and exercises (levels 1–5), import of MusicXML (`.musicxml`, `.xml`,
   `.mxl`) and MIDI (`.mid`) files, search and filters, export to MusicXML, backup and restore.
+  Each song shows its notation as one scrolling line. Rest the mouse on it, or click or tap it, to hear the song while the
+  notes scroll along; move the line first to hear it from there. Add your own tags to songs and filter by them.
 - **Add from photo** – photograph printed sheet music; Claude reads it, you check and fix each bar (with
   playback) and save it as a song.
 - **Song detection** – just start playing: the app recognises which piece and which bar you are playing
@@ -66,7 +68,8 @@ server. Notes carry the computer's time, so a slow moment on the Wi-Fi does not 
 
 **Sync** (in the Library and on the link page, on either device) brings both devices up to date with each other: imported
 and photographed songs, edits to songs, practice history, tasks and lesson progress. Only what the other device lacks is
-sent, directly between the devices. For a song that was edited on both, the newer version stays; a song imported on both
+sent, directly between the devices. For a song that was edited on both, the newer version stays (tags count on their own, so a new
+tag on one device and a new title on the other are both kept); a song imported on both
 becomes one, with the practice history of both.
 
 ### Computer keyboard fallback

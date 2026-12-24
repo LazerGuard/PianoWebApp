@@ -3,6 +3,7 @@ import { db as defaultDb, exportAll, importAll, type LibraryExport, type PianoDb
 import { parseMusicXml, songToMusicXml, unzipMxl } from '../core/musicxml';
 import type { Session, Song } from '../core/types';
 import { importMidiFile } from './importMidi';
+import { cleanTags } from './tags';
 
 export { catalogEntryToSong, seedCatalog, loadCatalogEntries } from './catalog';
 
@@ -32,6 +33,12 @@ export async function deleteSong(id: string, d: PianoDb = defaultDb): Promise<vo
 }
 
 export type SongChanges = { title?: string; tempoBpm?: number; level?: number };
+
+/** Replace the tags of a song. */
+export async function setSongTags(id: string, tags: string[], d: PianoDb = defaultDb): Promise<void> {
+  const n = await d.songs.update(id, { tags: cleanTags(tags), tagsUpdatedAt: new Date().toISOString() });
+  if (!n) throw new Error('Song not found.');
+}
 
 export async function updateSong(id: string, changes: SongChanges, d: PianoDb = defaultDb): Promise<Song> {
   const patch: Partial<Song> = {};

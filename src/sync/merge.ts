@@ -38,6 +38,8 @@ function union<T>(a: T[], b: T[], key: (x: T) => string, choose: (x: T, y: T) =>
 }
 
 const songChanged = (s: Song) => s.updatedAt ?? s.createdAt ?? '';
+/** Tags are edited apart from the rest of the song: the newer tags win, whichever copy has the newer title or tempo. */
+const withTags = (s: Song, t: Song): Song => (t.tagsUpdatedAt === undefined || t === s ? s : { ...s, tags: t.tags, tagsUpdatedAt: t.tagsUpdatedAt });
 const older = (a: Song, b: Song) => ((a.createdAt ?? '') === (b.createdAt ?? '') ? a.id < b.id : (a.createdAt ?? '') < (b.createdAt ?? ''));
 const contentKey = (s: Song) => stableJson([s.title.trim().toLowerCase(), s.timeSig, s.notes]);
 
@@ -88,7 +90,7 @@ export function mergeLibraries(a: SyncData, b: SyncData): Merged {
 
   const mapSongs = (xs: Song[]) => xs.map((s) => (aliases.has(s.id) ? { ...s, id: songId(s.id) } : s));
   const songs = union(mapSongs(a.songs), mapSongs(b.songs), (s) => s.id, (x, y) => {
-    const s = pick(x, y, songChanged);
+    const s = withTags(pick(x, y, songChanged), pick(x, y, (t) => t.tagsUpdatedAt ?? ''));
     const createdAt = [x.createdAt, y.createdAt].filter((c) => c !== undefined).sort()[0];
     return createdAt === undefined || createdAt === s.createdAt ? s : { ...s, createdAt, updatedAt: songChanged(s) };
   });

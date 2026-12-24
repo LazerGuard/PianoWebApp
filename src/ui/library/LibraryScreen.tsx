@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { db as defaultDb, type PianoDb } from '../../core/db';
 import type { Song, SongSource } from '../../core/types';
-import { seedCatalog } from '../../library/catalog';
+import { loadCatalogEntries, seedCatalog } from '../../library/catalog';
 import {
   deleteSong, downloadLibraryBackup, exportSongMusicXml, IMPORT_EXTENSIONS, importFiles, importLibrary, listSongs,
-  songStats, updateSong, type SongStats,
+  setSongTags, songStats, updateSong, type SongStats,
 } from '../../library/libraryStore';
+import { allTags, hasTag, MAX_TAG_LENGTH, parseTags } from '../../library/tags';
 import { formatLastPractised, formatPercent } from './format';
+import { SongPreview } from './SongPreview';
 import './LibraryScreen.css';
 
 export type LibraryScreenProps = {
@@ -26,6 +28,10 @@ type Message = { id: number; kind: 'ok' | 'error'; text: string };
 
 const SOURCE_LABEL: Record<SongSource, string> = { catalog: 'Built-in', musicxml: 'MusicXML', midi: 'MIDI', photo: 'Photo' };
 
+/** Tags shown above the songs before "All tags" is pressed. */
+const TAGS_SHOWN = 12;
+const BUILT_IN_TAGS = [...new Set(loadCatalogEntries().flatMap((e) => e.tags))];
+
 let msgId = 0;
 
 export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db = defaultDb }: LibraryScreenProps) {
@@ -35,6 +41,8 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
   const [level, setLevel] = useState<number>(0);
   const [source, setSource] = useState<SourceFilter>('all');
   const [sort, setSort] = useState<SortKey>('title');
+  const [tags, setTags] = useState<string[]>([]);
+  const [moreTags, setMoreTags] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -127,6 +135,15 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
     void handleFiles(Array.from(e.dataTransfer.files));
   };
 
+  const known = useMemo(() => allTags(songs ?? [], BUILT_IN_TAGS), [songs]);
+  // A tag that was taken off its last song no longer filters.
+  const chosen = useMemo(() => tags.filter((t) => known.includes(t)), [tags, known]);
+  const toggleTag = (t: string) => {
+    const name = known.find((k) => k.toLowerCase() === t.toLowerCase()) ?? t;
+    setTags(chosen.includes(name) ? chosen.filter((x) => x !== name) : [...chosen, name]);
+  };
+  const shownTags = moreTags ? known : known.filter((t, i) => i < TAGS_SHOWN || chosen.includes(t));
+
   const visible = useMemo(() => {
     if (!songs) return [];
     const q = search.trim().toLowerCase();
@@ -135,6 +152,7 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
       if (source === 'catalog' && s.source !== 'catalog') return false;
       if (source === 'mine' && s.source === 'catalog') return false;
       if (source !== 'all' && source !== 'catalog' && source !== 'mine' && s.source !== source) return false;
+      if (!chosen.every((t) => hasTag(s, t))) return false;
       if (q && ![s.title, s.composer ?? '', s.key ?? '', ...(s.tags ?? [])].some((t) => t.toLowerCase().includes(q))) return false;
       return true;
     });
@@ -146,9 +164,9 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
       added: (a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || byTitle(a, b),
     };
     return list.sort(cmp[sort]);
-  }, [songs, search, level, source, sort, stats]);
+  }, [songs, search, level, source, chosen, sort, stats]);
 
-  const filtersActive = !!search || !!level || source !== 'all';
+  const filtersActive = !!search || !!level || source !== 'all' || chosen.length > 0;
 
   return (
     <div className={`lib${dragging ? ' lib--dragging' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
@@ -229,6 +247,19 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
         </label>
       </div>
 
+      {known.length > 0 && (
+        <div className="lib-tagbar" role="group" aria-label="Tags">
+          <span className="lib-tagbar-label">Tags</span>
+          {shownTags.map((t) => (
+            <button key={t} className={`lib-chip${chosen.includes(t) ? ' lib-chip--on' : ''}`} aria-pressed={chosen.includes(t)} onClick={() => toggleTag(t)}>{t}</button>
+          ))}
+          {(moreTags || shownTags.length < known.length) && (
+            <button className="lib-link" onClick={() => setMoreTags(!moreTags)}>{moreTags ? 'Fewer tags' : `All ${known.length} tags`}</button>
+          )}
+          {chosen.length > 0 && <button className="lib-link" onClick={() => setTags([])}>Clear</button>}
+        </div>
+      )}
+
       {songs === null ? (
         <p className="lib-empty">Loading…</p>
       ) : visible.length === 0 ? (
@@ -240,6 +271,8 @@ export function LibraryScreen({ onPractise, onAddFromPhoto, panel, version, db =
           {visible.map((s) => (
             <SongCard
               key={s.id} song={s} stats={stats[s.id]} onPractise={onPractise}
+              knownTags={known} chosenTags={chosen} onTagClick={toggleTag}
+              onTags={async (t) => { await setSongTags(s.id, t, db); await refresh(); }}
               onUpdate={async (changes) => { await updateSong(s.id, changes, db); await refresh(); }}
               onDelete={async () => { await deleteSong(s.id, db); say('ok', `Deleted “${s.title}”.`); await refresh(); }}
               onError={(text) => say('error', text)}
@@ -257,12 +290,16 @@ type CardProps = {
   song: Song;
   stats?: SongStats;
   onPractise(song: Song): void;
+  knownTags: string[];
+  chosenTags: string[];
+  onTagClick(tag: string): void;
+  onTags(tags: string[]): Promise<void>;
   onUpdate(changes: { title?: string; tempoBpm?: number; level?: number }): Promise<void>;
   onDelete(): Promise<void>;
   onError(text: string): void;
 };
 
-function SongCard({ song, stats, onPractise, onUpdate, onDelete, onError }: CardProps) {
+function SongCard({ song, stats, onPractise, knownTags, chosenTags, onTagClick, onTags, onUpdate, onDelete, onError }: CardProps) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
   const [title, setTitle] = useState(song.title);
   const [tempo, setTempo] = useState(String(song.tempoBpm));
@@ -317,6 +354,8 @@ function SongCard({ song, stats, onPractise, onUpdate, onDelete, onError }: Card
           <span>Best: <strong>{formatPercent(stats?.bestAccuracy)}</strong></span>
           <span>{formatLastPractised(stats?.lastPractised)}</span>
         </p>
+        <SongPreview song={song} />
+        <TagRow song={song} known={knownTags} chosen={chosenTags} onTagClick={onTagClick} onTags={onTags} onError={onError} />
       </div>
 
       {mode === 'view' && (
@@ -358,6 +397,66 @@ function SongCard({ song, stats, onPractise, onUpdate, onDelete, onError }: Card
         </div>
       )}
     </li>
+  );
+}
+
+type TagRowProps = {
+  song: Song;
+  known: string[];
+  chosen: string[];
+  onTagClick(tag: string): void;
+  onTags(tags: string[]): Promise<void>;
+  onError(text: string): void;
+};
+
+/** A song's tags. A tag filters the library; "Edit tags" adds and removes them. */
+function TagRow({ song, known, chosen, onTagClick, onTags, onError }: TagRowProps) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const editButton = useRef<HTMLButtonElement>(null);
+  const tags = song.tags ?? [];
+  const unused = known.filter((t) => !hasTag(song, t));
+  const listId = `tags-${song.id}`;
+
+  const save = (next: string[]) => onTags(next).catch((e) => onError(`Could not change the tags of “${song.title}”: ${(e as Error).message}`));
+  const add = async () => {
+    const more = parseTags(text, known);
+    setText('');
+    if (more.length) await save([...tags, ...more]);
+  };
+  const done = async () => {
+    await add();
+    setEditing(false);
+    setTimeout(() => editButton.current?.focus());
+  };
+
+  if (!editing) {
+    return (
+      <div className="lib-tags">
+        {tags.map((t) => {
+          const on = chosen.some((c) => c.toLowerCase() === t.toLowerCase());
+          return <button key={t} className={`lib-tag${on ? ' lib-tag--on' : ''}`} aria-pressed={on} title={`Show songs tagged “${t}”`} onClick={() => onTagClick(t)}>{t}</button>;
+        })}
+        <button ref={editButton} className="lib-tag lib-tag--add" aria-label={`Edit tags of ${song.title}`} onClick={() => setEditing(true)}>{tags.length ? 'Edit tags' : '+ Add tags'}</button>
+      </div>
+    );
+  }
+  return (
+    <form className="lib-tags" onSubmit={(e) => { e.preventDefault(); void (text.trim() ? add() : done()); }}>
+      {tags.map((t) => (
+        <button key={t} type="button" className="lib-tag" aria-label={`Remove tag ${t}`} onClick={() => void save(tags.filter((x) => x !== t))}>{t} <span aria-hidden>×</span></button>
+      ))}
+      <span className="lib-tag-entry">
+        <input
+          autoFocus value={text} maxLength={MAX_TAG_LENGTH * 4} list={listId} placeholder="New tag" aria-label={`New tag for ${song.title}`} enterKeyHint="done" autoComplete="off"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') { setText(''); setEditing(false); } }}
+        />
+        <datalist id={listId}>{unused.map((t) => <option key={t} value={t} />)}</datalist>
+        <button type="submit" className="lib-btn lib-btn--small" disabled={!text.trim()}>Add</button>
+        <button type="button" className="lib-btn lib-btn--small" onClick={() => void done()}>Done</button>
+      </span>
+    </form>
   );
 }
 

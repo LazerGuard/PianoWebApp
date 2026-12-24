@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { PianoDb } from '../../core/db';
+import { songFromText } from '../../core/music';
 import type { Song } from '../../core/types';
 import { formatLastPractised } from './format';
 import { LibraryScreen } from './LibraryScreen';
@@ -80,6 +81,39 @@ describe('LibraryScreen', () => {
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
     await waitFor(() => !!el.querySelector('.lib-msg--error'));
     expect(el.querySelector('.lib-msg--error')!.textContent).toMatch(/photo\.png: Unsupported file type/);
+    await act(async () => root.unmount());
+  });
+
+  it('adds, filters by and removes tags', async () => {
+    const db = new PianoDb('test-' + Math.random());
+    const other = songFromText({ id: 'other', title: 'Other song', right: 'C4:4' });
+    await db.songs.put({ ...other, source: 'musicxml', tags: ['Movies'] });
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => root.render(<LibraryScreen onPractise={() => {}} db={db} />));
+    await waitFor(() => el.querySelectorAll('.lib-card').length === 2);
+    const card = () => Array.from(el.querySelectorAll<HTMLElement>('.lib-card')).find((c) => c.textContent!.includes('C major scale'))!;
+
+    await act(async () => byText(card(), 'button', 'Edit tags')!.click());
+    const input = card().querySelector<HTMLInputElement>('.lib-tag-entry input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'movies, #For  Mum');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => byText(card(), 'button', 'Done')!.click());
+    await waitFor(() => !!byText(card(), 'button', 'For Mum'));
+    const saved = await db.songs.get('cat-c-major-scale-rh');
+    expect(saved).toMatchObject({ tags: ['scale', 'Movies', 'For Mum'], tagsUpdatedAt: expect.any(String) });
+    expect(saved?.updatedAt).toBeUndefined();
+
+    await act(async () => byText(el.querySelector('.lib-tagbar')!, 'button', 'For Mum')!.click());
+    expect(el.querySelectorAll('.lib-card')).toHaveLength(1);
+    // The tag goes off its last song: the filter goes with it.
+    await act(async () => byText(card(), 'button', 'Edit tags')!.click());
+    await act(async () => card().querySelector<HTMLElement>('[aria-label="Remove tag For Mum"]')!.click());
+    await waitFor(() => el.querySelectorAll('.lib-card').length === 2);
+    expect((await db.songs.get('cat-c-major-scale-rh'))?.tags).toEqual(['scale', 'Movies']);
     await act(async () => root.unmount());
   });
 
