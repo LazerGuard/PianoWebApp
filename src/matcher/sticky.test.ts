@@ -1,7 +1,7 @@
 // Follow mode's shown position (cursor / "Bar" counter) and the "You're playing bar N" tracker must not move
 // to another bar on a single note that does not support the move, must not flip between two places, and
 // must still follow the player on into the next bar at once and to a jump within a few chords.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { songFromText } from '../core/music';
 import type { HandsSetting, Song } from '../core/types';
 import { buildIndex } from '../detect/index';
@@ -9,6 +9,9 @@ import { createTracker, JUMP_CONFIRM_EVENTS } from '../detect/tracker';
 import { catalogEntryToSong, loadCatalogEntries } from '../library/catalog';
 import { CHORD_MS, createFollower } from './follow';
 import { copyClasses, evaluateStickiness, formatStickiness, notesToFollow, perform, perturb, runSticky, type Perturb, type TruthNote } from './stickyEval';
+
+// These play whole pieces many times over: about 5 s each on a slow machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const song: Song = songFromText({
   id: 'follow-test',

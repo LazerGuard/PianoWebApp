@@ -27,8 +27,8 @@ export function hash(s: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-/** Built-in songs are on both devices already; only one whose title, tempo or level was edited takes part. */
-const takesPart = (s: Song) => s.source !== 'catalog' || s.updatedAt !== undefined;
+/** Built-in songs are on both devices already; only one whose title, tempo, level or tags were edited takes part. */
+const takesPart = (s: Song) => s.source !== 'catalog' || s.updatedAt !== undefined || s.tagsUpdatedAt !== undefined;
 
 export async function readLibrary(d: PianoDb = defaultDb): Promise<SyncData> {
   const [songs, sessions, tasks, lessons] = await Promise.all([d.songs.toArray(), d.sessions.toArray(), d.tasks.toArray(), d.lessons.toArray()]);
@@ -92,7 +92,7 @@ export function validRecord(t: unknown, r: unknown): [Table, AnyRecord] | undefi
   let ok = false;
   if (t === 'songs') {
     ok = str(r.id) && typeof r.title === 'string' && num(r.tempoBpm) && r.tempoBpm > 0 && pair(r.timeSig)
-      && ['catalog', 'musicxml', 'midi', 'photo'].includes(r.source as string) && [r.musicXml, r.composer, r.key, r.createdAt, r.updatedAt].every(optStr)
+      && ['catalog', 'musicxml', 'midi', 'photo'].includes(r.source as string) && [r.musicXml, r.composer, r.key, r.createdAt, r.updatedAt, r.tagsUpdatedAt].every(optStr)
       && (r.tags === undefined || (Array.isArray(r.tags) && r.tags.every((x) => typeof x === 'string')))
       && Array.isArray(r.measures) && r.measures.every((m) => isObj(m) && num(m.index) && num(m.startBeats) && num(m.lengthBeats) && pair(m.timeSig))
       && Array.isArray(r.notes) && r.notes.length > 0

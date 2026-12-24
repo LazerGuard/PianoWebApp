@@ -11,6 +11,7 @@ export type AppSettings = {
   timingWindowScale: number; // 1 = default windows, >1 looser
   keyboardFallback?: boolean; // computer-keyboard input on (default true)
   readFrom: ReadFrom; // what the Practise page shows
+  libraryNotes?: boolean; // the songs in the library show their notation (default true)
   sheetZoom: number; // size of the sheet music, 1 = 100 %
   coachVoice: boolean; // the lesson coach speaks
   coachKey?: number; // MIDI pitch of the key that gives the lesson coach commands (default: the lowest key)

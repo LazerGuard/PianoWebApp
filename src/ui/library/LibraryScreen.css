@@ -120,3 +120,42 @@
   border: 3px dashed var(--lib-accent); border-radius: 16px; background: rgba(47, 91, 211, 0.08);
   color: var(--lib-accent); font-size: 1.25rem; font-weight: 600; pointer-events: none;
 }
+
+/* Notation that scrolls along while the song plays */
+.lib-card { min-width: 0; }
+.lib-card-main { min-width: 0; }
+.lib-preview { position: relative; display: flex; align-items: center; margin-top: 12px; border: 1px solid var(--lib-border); border-radius: 8px; background: #fff; overflow: hidden; }
+.lib-preview--on { border-color: var(--lib-accent); }
+.lib-strip { flex: 1; min-width: 0; height: 142px; overflow-x: auto; overflow-y: hidden; cursor: pointer; scrollbar-width: thin; display: flex; align-items: safe center; }
+.lib-strip-music { position: relative; flex: none; }
+.lib-strip-music svg { display: block; }
+.lib-strip-line { position: absolute; left: -1px; top: 0; bottom: 0; width: 9px; border-radius: 3px; background: var(--lib-accent); opacity: 0.3; pointer-events: none; }
+.lib-strip-note { margin: 0 auto; color: var(--lib-muted); font-size: 0.85rem; }
+.lib-play {
+  flex: none; margin: 0 6px; width: 36px; height: 36px; border-radius: 50%; padding: 0;
+  display: grid; place-items: center; border: 1px solid var(--lib-border); background: var(--lib-card); color: var(--lib-accent); cursor: pointer;
+}
+.lib-preview--on .lib-play { background: var(--lib-accent); color: var(--lib-accent-fg); }
+.lib-strip-hint { position: absolute; right: 6px; top: 6px; padding: 2px 8px; border-radius: 6px; background: var(--lib-fg); color: #fff; font-size: 0.8rem; pointer-events: none; }
+
+.lib-tagbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 18px; }
+.lib-tagbar-label { font-size: 0.85rem; color: var(--lib-muted); margin-right: 4px; }
+.lib-link { font: inherit; font-size: 0.85rem; border: 0; background: none; color: var(--lib-accent); cursor: pointer; padding: 5px 6px; }
+.lib-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.lib-tag { font: inherit; font-size: 0.8rem; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--lib-border); background: var(--lib-card); color: var(--lib-fg); cursor: pointer; overflow-wrap: anywhere; }
+.lib-tag:hover { border-color: var(--lib-accent); }
+.lib-tag--on { background: var(--lib-fg); border-color: var(--lib-fg); color: #fff; }
+.lib-tag--add { border-style: dashed; color: var(--lib-muted); }
+.lib-tag-entry { display: flex; flex: 1 1 100%; min-width: 0; gap: 6px; }
+.lib-tag-entry input { flex: 1 1 0; width: 0; min-width: 0; font: inherit; font-size: 0.9rem; padding: 5px 8px; border: 1px solid var(--lib-border); border-radius: 6px; }
+/* Sheet music hidden: only the play button, beside the title */
+.lib-preview--small { flex: none; margin: -4px 0 0; border: 0; background: none; overflow: visible; }
+.lib-preview--small .lib-play { margin: 0; }
+.lib-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.lib-check { cursor: pointer; min-height: 34px; }
+.lib-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--lib-accent); }
+@media (pointer: coarse) {
+  .lib-tag-entry input { font-size: 16px; } /* iPads zoom the page in for smaller text */
+  .lib-tag, .lib-chip, .lib-link { min-height: 34px; }
+  .lib-play { width: 42px; height: 42px; }
+}

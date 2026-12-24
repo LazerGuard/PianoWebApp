@@ -32,6 +32,7 @@ export type Song = {
   level?: number; // 1 (easiest) to 5
   key?: string; // e.g. "C major"
   tags?: string[];
+  tagsUpdatedAt?: string; // last time the user changed the tags; apart from updatedAt, so that a sync keeps both kinds of edit
   musicXml?: string; // for notation display
   tempoBpm: number; // quarter notes per minute
   timeSig: [number, number];

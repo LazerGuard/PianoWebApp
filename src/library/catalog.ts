@@ -60,7 +60,7 @@ export function catalogEntryToSong(e: CatalogEntry): CatalogSong {
 
 /**
  * Upsert the catalog into the database. New entries are added; catalog songs whose entry changed are rebuilt
- * (keeping createdAt); unchanged ones and every non-catalog song are left alone.
+ * (keeping createdAt and the user's tags); unchanged ones and every non-catalog song are left alone.
  * Returns the ids that were added or refreshed.
  */
 export async function seedCatalog(d: PianoDb = defaultDb, entries: CatalogEntry[] = loadCatalogEntries()): Promise<{ added: string[]; refreshed: string[] }> {
@@ -76,6 +76,7 @@ export async function seedCatalog(d: PianoDb = defaultDb, entries: CatalogEntry[
       if (old && old.catalogHash === hash) continue;
       const song = catalogEntryToSong(e);
       song.createdAt = old?.createdAt ?? new Date().toISOString();
+      if (old?.tagsUpdatedAt) Object.assign(song, { tags: old.tags, tagsUpdatedAt: old.tagsUpdatedAt });
       puts.push(song);
       (old ? refreshed : added).push(e.id);
     }
