@@ -67,11 +67,19 @@ describe('lesson engine', () => {
     const s = until(e, (x) => x.kind === 'tempo' && x.hands === 'both' && x.purpose === 'learn');
     const spot = e.next(result(s, 'shaky', [3]));
     expect(spot).toMatchObject({ purpose: 'spot', reps: 2 });
-    expect(spot.bars[0]).toBeLessThanOrEqual(3);
-    expect(spot.bars[1] - spot.bars[0]).toBe(1);
+    expect(spot.bars).toEqual([2, 3]); // with the bar that leads into it
     expect(spot.tempoPct).toBeLessThanOrEqual(s.tempoPct);
     expect(said(spot)).toContain('shaky');
     expect(e.next(result(spot, 'clean'))).toMatchObject({ bars: s.bars, hands: 'both', tempoPct: s.tempoPct });
+  });
+
+  it('takes the bar before a hard spot along, also from the part before', () => {
+    const e = createLesson(song);
+    for (let i = 0; i < 30 && !(e.section === 1 && e.step.kind === 'tempo' && e.step.purpose === 'learn'); i++) e.next(result(e.step, 'clean'));
+    const s = e.step;
+    expect(s.bars[0]).toBeGreaterThan(1);
+    const spot = e.next(result(s, 'shaky', [s.bars[0]]));
+    expect(spot).toMatchObject({ purpose: 'spot', bars: [s.bars[0] - 1, s.bars[0]] });
   });
 
   it('practises the hand that slipped, then both together', () => {

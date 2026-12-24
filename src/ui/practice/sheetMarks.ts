@@ -1,18 +1,18 @@
 // Marks drawn on the notation: crosses, "early"/"late", and the wrong keys that were played.
 import type { GraphicalNote, VexFlowGraphicalNote } from 'opensheetmusicdisplay';
 import type { Hand, MatchResultKind, ScoreNote, Song } from '../../core/types';
+import { spell, stepOf } from '../../core/spelling';
 import { STATUS_COLOURS } from './rollLayout';
 
 /** A wrong key: which, where in the music, and when it was let go (performance.now(); not set while it is down). */
-export type PlayedMark = { id: number; pitch: number; beat: number; offMs?: number };
+export type PlayedMark = { id: number; pitch: number; beat: number; /** Draw it on the staff of this hand; otherwise on the nearest. */ hand?: Hand; offMs?: number };
 
 /** After a wrong key is let go, its red note fades out in this time. */
 export const FADE_MS = 1000;
 
+const NO_ACCIDENTAL = 2; // AccidentalEnum.NONE; the library itself is only loaded when needed
 const NS = 'http://www.w3.org/2000/svg';
 const SPACE = 10; // between two staff lines, in the units of the drawing
-const LETTERS = [0, 2, 4, 5, 7, 9, 11];
-const NAMES = 'CDEFGAB';
 /** A key this many steps above or below the staff is drawn at the edge; its name tells the rest. */
 const MAX_OFF_STAFF = 9;
 
@@ -60,19 +60,28 @@ export function markNote(g: GraphicalNote, kind: MatchResultKind | undefined) {
   }
 }
 
-/** Steps of the scale from the lowest C, for a pitch without accidental. */
-const stepOf = (natural: number) => Math.floor(natural / 12) * 7 + LETTERS.indexOf(((natural % 12) + 12) % 12);
-
-/** How to write a key: its step of the scale and its name. Black keys: flat in flat keys, or when next to the note that was meant. */
-export function spell(pitch: number, flats: boolean, near?: number): { step: number; name: string } {
-  const pc = pitch % 12;
-  if (LETTERS.includes(pc)) return { step: stepOf(pitch), name: NAMES[LETTERS.indexOf(pc)] };
-  const [below, above] = [stepOf(pitch - 1), stepOf(pitch + 1)];
-  const flat = near === above ? true : near === below ? false : flats;
-  const step = flat ? above : below;
-  return { step, name: `${NAMES[step % 7]}${flat ? '♭' : '♯'}` };
-}
 const isFlatKey = (song: Song) => /^[A-G]b|^F( |$)|^(D|G|C) minor/.test(song.key ?? '');
+
+/**
+ * Writes a small ♭ or ♯ before the notes that are flat or sharp only because of an earlier sign (at the start of the line, or
+ * in the bar), where the eyes are when the note is played.
+ */
+export function drawReminders(host: Element, byNote: ReadonlyMap<string, GraphicalNote[]>, ids: readonly string[]) {
+  for (const e of host.querySelectorAll('[data-reminder]')) e.remove();
+  for (const id of ids) for (const g of byNote.get(id) ?? []) {
+    try {
+      const half = g.sourceNote.Pitch?.AccidentalHalfTones ?? 0;
+      const printed = g.DrawnAccidental;
+      if (Math.abs(half) !== 1 || (printed !== undefined && printed !== NO_ACCIDENTAL)) continue;
+      const head = headOf(g);
+      if (!head) continue;
+      const b = head.getBBox();
+      head.ownerSVGElement?.appendChild(el('text', { x: b.x - 2, y: b.y + b.height / 2 + 5, 'data-reminder': id, 'text-anchor': 'end', style: 'fill:#1d4ed8;stroke:#fff;stroke-width:3;paint-order:stroke;font:700 17px system-ui,sans-serif' }, half < 0 ? '♭' : '♯'));
+    } catch {
+      // note not drawn: ignore
+    }
+  }
+}
 
 /** Draws the keys that were played by mistake as red notes with their name, beside the note they were played for. */
 export function drawPlayed(host: Element, song: Song, byNote: ReadonlyMap<string, GraphicalNote[]>, marks: readonly PlayedMark[]) {
@@ -101,7 +110,7 @@ export function drawPlayed(host: Element, song: Song, byNote: ReadonlyMap<string
       if (!at || !atHead || !svg) continue;
       // on the staff where this key is closest to what is written, in the same line of music
       const system = measureOf(at.g).ParentMusicSystem;
-      const refs = [nearest('R'), nearest('L'), at].filter((r) => !!r && measureOf(r.g).ParentMusicSystem === system) as { n: ScoreNote; g: GraphicalNote }[];
+      const refs = (m.hand ? [nearest(m.hand) ?? at] : [nearest('R'), nearest('L'), at]).filter((r) => !!r && measureOf(r.g).ParentMusicSystem === system) as { n: ScoreNote; g: GraphicalNote }[];
       const ref = refs.reduce((a, r) => (Math.abs(r.n.pitch - m.pitch) < Math.abs(a.n.pitch - m.pitch) ? r : a));
       const refHead = headOf(ref.g);
       if (!refHead) continue;

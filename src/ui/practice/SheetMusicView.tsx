@@ -4,7 +4,7 @@ import type { GraphicalNote, OpenSheetMusicDisplay } from 'opensheetmusicdisplay
 import type { MatchResultKind, Song } from '../../core/types';
 import { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
 import { STATUS_COLOURS } from './rollLayout';
-import { drawPlayed, markNote, type PlayedMark } from './sheetMarks';
+import { drawPlayed, drawReminders, markNote, type PlayedMark } from './sheetMarks';
 
 export type SheetMusicViewProps = {
   song: Song;
@@ -16,11 +16,15 @@ export type SheetMusicViewProps = {
   /** Wrong keys to show as red notes. */
   wrongNotes?: readonly PlayedMark[];
   zoom?: number;
+  /** Notes (ids) to remind of a flat or sharp that is not written beside them. */
+  remind?: readonly string[];
   /** Bars to mark (first and last bar number). */
   highlight?: readonly [number, number];
+  /** Note at the end of the marked bars, such as where it goes on from there. `strong`: now. */
+  highlightNote?: { text: string; strong: boolean };
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colourEpoch = 0, zoom = 1.05, highlight }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight, highlightNote }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -177,6 +181,10 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colou
     }
   }, [noteStatus, renderGen, colourEpoch]);
 
+  useEffect(() => {
+    if (hostRef.current && mapRef.current) drawReminders(hostRef.current, mapRef.current.byNote, remind ?? []);
+  }, [remind, renderGen]);
+
   // The wrong keys that were played.
   useEffect(() => {
     if (hostRef.current && mapRef.current) drawPlayed(hostRef.current, song, mapRef.current.byNote, wrongNotes ?? []);
@@ -188,6 +196,9 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, colou
       {status === 'loading' && <p className="pr-note">Loading notation…</p>}
       {status === 'error' && <p className="pr-note pr-error">Could not display the notation ({error}). The piano roll still works.</p>}
       {ranges.map((r) => <div key={`${r.left},${r.top}`} className="pr-range" style={r} aria-hidden />)}
+      {highlightNote && ranges.slice(-1).map((r) => (
+        <div key="note" className={`pr-range-note ${highlightNote.strong ? 'strong' : ''}`} style={{ left: r.left + r.width, top: r.top + r.height }}>{highlightNote.text}</div>
+      ))}
       <div ref={hostRef} className="pr-sheet-host" />
     </div>
   );

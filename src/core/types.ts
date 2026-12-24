@@ -55,7 +55,7 @@ export type MatchResultKind = 'correct' | 'early' | 'late' | 'wrong' | 'missed' 
 
 export type MatchRecord = {
   scoreNoteId?: string;
-  playedIndex?: number; // index into Session.played
+  playedIndex?: number; // index into Session.played; a later record for the same key replaces an earlier 'wrong' one
   result: MatchResultKind;
   timingMs?: number; // played minus due; negative = early
   pass?: number; // 0-based repeat of the practised range (wait / play-along); absent in follow sessions and older data

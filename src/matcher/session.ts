@@ -1,5 +1,6 @@
 // Session recording: collects played notes, pedal and matches, then saves to db.sessions.
 import { db as defaultDb, newId, type PianoDb } from '../core/db';
+import { addRecords } from './matcher';
 import type { MatchRecord, PedalEvent, PlayedNote, Session, SessionSettings } from '../core/types';
 
 export type SessionRecorder = {
@@ -33,7 +34,7 @@ export function createSessionRecorder(songId: string | undefined, settings: Sess
       session.pedal!.push(e);
     },
     addMatches(records) {
-      session.matches.push(...records);
+      addRecords(session.matches, records);
     },
     get session() {
       return session;
