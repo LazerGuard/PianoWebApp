@@ -1,5 +1,5 @@
 // Falling-notes piano roll with an 88-key keyboard, drawn on a canvas at display refresh rate.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import type { HandsSetting, MatchResultKind, Song } from '../../core/types';
 import { HAND_COLOURS, HIGH, LOW, STATUS_COLOURS_DARK, keyboardLayout, type KeyGeom } from './rollLayout';
 
@@ -20,12 +20,15 @@ export type PianoRollViewProps = {
   getFrame: () => RollFrame;
   lookaheadBeats?: number; // how much music is visible above the keyboard (default 8; less when the roll is low)
   loop?: [number, number];
+  /** A bar was clicked or tapped (its number). */
+  onPickBar?(measure: number): void;
 };
 
-export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, loop }: PianoRollViewProps) {
+export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, loop, onPickBar }: PianoRollViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const getFrameRef = useRef(getFrame);
+  const drawnRef = useRef({ beat: 0, rollH: 0, ppb: 1 }); // what the last frame showed
   useEffect(() => {
     getFrameRef.current = getFrame;
   }, [getFrame]);
@@ -67,6 +70,7 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, loop 
       const rollH = height - kbH;
       const ppb = Math.max(MIN_PX_PER_BEAT, rollH / lookaheadBeats);
       const topBeat = f.beat + rollH / ppb;
+      drawnRef.current = { beat: f.beat, rollH, ppb };
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, width, rollH);
@@ -146,8 +150,17 @@ export function PianoRollView({ song, hands, getFrame, lookaheadBeats = 8, loop 
     };
   }, [song, hands, lookaheadBeats, loop]);
 
+  const pick = (e: MouseEvent) => {
+    const { beat, rollH, ppb } = drawnRef.current;
+    const up = rollH - (e.clientY - wrapRef.current!.getBoundingClientRect().top);
+    if (up < 0) return; // on the keyboard
+    const at = beat + up / ppb;
+    const bar = song.measures.find((m) => at >= m.startBeats && at < m.startBeats + m.lengthBeats);
+    if (bar) onPickBar?.(bar.index);
+  };
+
   return (
-    <div className="pr-roll" ref={wrapRef}>
+    <div className={`pr-roll ${onPickBar ? 'pick' : ''}`} ref={wrapRef} onClick={onPickBar && pick}>
       <canvas ref={canvasRef} aria-label="Piano roll and keyboard" />
     </div>
   );

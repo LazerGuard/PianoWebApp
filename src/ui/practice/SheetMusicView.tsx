@@ -1,8 +1,9 @@
 // Notation view: renders song.musicXml with OpenSheetMusicDisplay, moves the cursor and colours judged notes.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { GraphicalNote, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import type { MatchResultKind, Song } from '../../core/types';
 import { buildOsmdNoteMap, type OsmdMap } from './osmdNoteMap';
+import { barAt, type BarBox, type Box } from './pickBar';
 import { STATUS_COLOURS } from './rollLayout';
 import { drawPlayed, drawReminders, markNote, type PlayedMark } from './sheetMarks';
 
@@ -22,9 +23,13 @@ export type SheetMusicViewProps = {
   highlight?: readonly [number, number];
   /** Note at the end of the marked bars, such as where it goes on from there. `strong`: now. */
   highlightNote?: { text: string; strong: boolean };
+  /** A bar was clicked or tapped (its number). */
+  onPickBar?(measure: number): void;
+  /** Change to scroll the cursor into view, also when it has not moved. */
+  showCursor?: number;
 };
 
-export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight, highlightNote }: SheetMusicViewProps) {
+export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remind, colourEpoch = 0, zoom = 1.05, highlight, highlightNote, onPickBar, showCursor = 0 }: SheetMusicViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -124,12 +129,12 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remin
     }
     cursor.update();
     // Scroll only when the cursor moved to another system (or the notation was laid out again).
-    const system = `${renderGen}:${cursor.cursorElement?.style.top}`;
+    const system = `${renderGen}:${cursor.cursorElement?.style.top}:${showCursor}`;
     if (system === systemRef.current) return;
     const relaid = !systemRef.current.startsWith(`${renderGen}:`);
     systemRef.current = system;
     scrollToSystem(boxRef.current, cursor.cursorElement, !relaid);
-  }, [cursorBeat, renderGen]);
+  }, [cursorBeat, renderGen, showCursor]);
 
   // Keep the cursor in view when the sheet's own height changes (window resized, a banner appeared).
   useEffect(() => {
@@ -190,8 +195,15 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remin
     if (hostRef.current && mapRef.current) drawPlayed(hostRef.current, song, mapRef.current.byNote, wrongNotes ?? []);
   }, [song, wrongNotes, renderGen]);
 
+  const pick = (e: MouseEvent) => {
+    const host = hostRef.current?.getBoundingClientRect();
+    if (!onPickBar || !osmdRef.current || !mapRef.current || !host) return;
+    const bar = barAt(eachBarBox(osmdRef.current, song), e.clientX - host.left, e.clientY - host.top);
+    if (bar !== undefined) onPickBar(bar);
+  };
+
   return (
-    <div className="pr-sheet" ref={boxRef}>
+    <div className={`pr-sheet ${onPickBar ? 'pick' : ''}`} ref={boxRef} onClick={onPickBar && pick}>
       {status === 'none' && <p className="pr-note">No notation available for this song: use the piano roll.</p>}
       {status === 'loading' && <p className="pr-note">Loading notation…</p>}
       {status === 'error' && <p className="pr-note pr-error">Could not display the notation ({error}). The piano roll still works.</p>}
@@ -204,16 +216,13 @@ export function SheetMusicView({ song, cursorBeat, noteStatus, wrongNotes, remin
   );
 }
 
-type Box = { left: number; top: number; width: number; height: number };
-
-/** Where the bars from..to stand, one box per line of music, in pixels from the top left of the sheet. */
-function barBoxes(osmd: OpenSheetMusicDisplay, song: Song, from: number, to: number): Box[] {
+/** Where each bar stands, in pixels from the top left of the sheet. */
+function eachBarBox(osmd: OpenSheetMusicDisplay, song: Song): BarBox[] {
   const UNIT = 10 * osmd.zoom; // OSMD measures in tenths of a staff space
   const STAFF = 4;
   const MARGIN = 2.5;
-  const out: Box[] = [];
+  const out: BarBox[] = [];
   song.measures.forEach((m, i) => {
-    if (m.index < from || m.index > to) return;
     const staves = (osmd.GraphicSheet?.MeasureList[i] ?? []).filter(Boolean);
     if (!staves.length) return;
     const pos = staves.map((s) => s.PositionAndShape);
@@ -221,10 +230,20 @@ function barBoxes(osmd: OpenSheetMusicDisplay, song: Song, from: number, to: num
     const width = pos[0].Size.width * UNIT;
     const top = (Math.min(...pos.map((p) => p.AbsolutePosition.y)) - MARGIN) * UNIT;
     const height = (Math.max(...pos.map((p) => p.AbsolutePosition.y)) + STAFF + MARGIN) * UNIT - top;
+    out.push({ measure: m.index, left, top, width, height });
+  });
+  return out;
+}
+
+/** Where the bars from..to stand, one box per line of music. */
+function barBoxes(osmd: OpenSheetMusicDisplay, song: Song, from: number, to: number): Box[] {
+  const out: Box[] = [];
+  for (const { measure, left, top, width, height } of eachBarBox(osmd, song)) {
+    if (measure < from || measure > to) continue;
     const last = out[out.length - 1];
     if (last && Math.abs(last.top - top) < 1) last.width = left + width - last.left;
     else out.push({ left, top, width, height });
-  });
+  }
   return out;
 }
 

@@ -82,6 +82,8 @@
 /* Music */
 .pr-sheet { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 120px; max-height: 55vh; overflow: auto; position: relative; }
 .pr-sheet-host { width: 100%; }
+/* A tap on a bar goes there (the pointer also makes iOS report taps here) */
+.pr-sheet.pick, .pr-roll.pick { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .pr-fading { animation: pr-fade var(--fade, 1s) ease-in forwards; }
 @keyframes pr-fade { to { opacity: 0; } }
 .pr-note { margin: 0; padding: 12px; color: #5d6677; }
