@@ -29,6 +29,8 @@ on your computer.
 - **Live practice** – *Wait* mode (the score waits until you play the right notes) and *Play-along* mode
   (notes are judged against the beat: correct / early / late / wrong / missed / extra), left / right / both
   hands, tempo 40–100 %, bar loops, metronome, sheet music (OpenSheetMusicDisplay) or falling notes (*Settings → Read from*; sheet music by default).
+- **Tap to jump** – tap a bar in the music on the Practise page to go on from there, in every mode; *Back to top* returns to the first bar.
+  A loop moves along with you. While a coach task is open, its bars stay as they are.
 - **Library** – 21 built-in pieces and exercises (levels 1–5), import of MusicXML (`.musicxml`, `.xml`,
   `.mxl`) and MIDI (`.mid`) files, search and filters, export to MusicXML, backup and restore.
   Each song shows its notation as one scrolling line. Rest the mouse on it, or click or tap it, to hear the song while the

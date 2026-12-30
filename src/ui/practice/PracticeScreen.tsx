@@ -23,7 +23,7 @@ import { takeCarriedNotes } from './carryOver';
 import { countInOf, createOpeningDetector, openingPitches, PLAYALONG_IDLE_MAX_MS, PLAYALONG_IDLE_MIN_MS, TEMPO_STEP, trimRun, WAIT_IDLE_MS } from './runHelpers';
 import { useWakeLock } from './useWakeLock';
 import { PianoCheck } from '../link/PianoCheck';
-import type { BarPass } from '../../matcher/follow';
+import { positionAtBar, type BarPass } from '../../matcher/follow';
 import './practice.css';
 
 export type PracticeScreenProps = {
@@ -96,12 +96,16 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, initialMetronome, task, onRunningChange, onModeChange }: PracticeScreenProps) {
   const lastBar = song.measures[song.measures.length - 1]?.index ?? 1;
+  const firstBar = song.measures[0]?.index ?? 1;
   const [mode, setMode] = useState<PracticeMode>(initialSettings?.mode === 'playalong' ? 'playalong' : initialSettings?.mode === 'wait' ? 'wait' : 'follow');
   const [hands, setHands] = useState<HandsSetting>(initialSettings?.hands ?? 'both');
   const [tempoPct, setTempoPct] = useState(clamp(initialSettings?.tempoPct ?? 100, 40, 100));
   const [loopOn, setLoopOn] = useState(!!initialSettings?.loop);
   const [loopA, setLoopA] = useState(initialSettings?.loop?.[0] ?? 1);
   const [loopB, setLoopB] = useState(initialSettings?.loop?.[1] ?? Math.min(lastBar, 4));
+  /** Wait / Play-along without a loop: the bar a run starts from. */
+  const [startBar, setStartBar] = useState(firstBar);
+  const [showCursor, setShowCursor] = useState(0);
   const [metronomeOn, setMetronomeOn] = useState(!!initialMetronome);
   // Chosen on the Settings page; a song without notation can only be shown as falling notes.
   const [readFrom] = useState(() => loadSettings().readFrom);
@@ -170,6 +174,8 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     const b = clamp(Math.round(loopB) || a, 1, lastBar);
     return [Math.min(a, b), Math.max(a, b)];
   }, [loopOn, loopA, loopB, lastBar]);
+  /** The bars a run goes through, if not the whole piece. */
+  const range = useMemo<[number, number] | undefined>(() => loop ?? (startBar > firstBar ? [startBar, lastBar] : undefined), [loop, startBar, firstBar, lastBar]);
 
   // Live data read by the piano roll every frame (no React re-render per frame).
   const frameRef = useRef<RollFrame>({ beat: cursorBeat, pressed: new Set(), expected: [], noteStatus: {} });
@@ -240,13 +246,13 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   // Idle preview: keyboard shows the first expected chord.
   useEffect(() => {
     if (runRef.current) return;
-    openingRef.current = createOpeningDetector(openingPitches(song, hands, loop));
-    const first = playableNotes(song, hands).filter((n) => !loop || (n.measure >= loop[0] && n.measure <= loop[1]));
+    openingRef.current = createOpeningDetector(openingPitches(song, hands, range));
+    const first = playableNotes(song, hands).filter((n) => !range || (n.measure >= range[0] && n.measure <= range[1]));
     const beat = first[0]?.onsetBeats ?? 0;
     frameRef.current = { ...frameRef.current, beat, expected: first.filter((n) => Math.abs(n.onsetBeats - beat) < 0.05).map((n) => n.pitch) };
     setCursorBeat(beat);
     if (first[0]) setMeasure(first[0].measure);
-  }, [song, hands, loop, running]);
+  }, [song, hands, range, running]);
 
   const onUpdate = useCallback((records: MatchRecord[], state: MatcherState) => {
     const run = runRef.current;
@@ -350,11 +356,11 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     if (mode === 'follow') return;
     const settings: SessionSettings = { mode, hands, tempoPct: pct, ...(loop ? { loop } : {}) };
     const bpm = (song.tempoBpm * pct) / 100;
-    const firstBar = song.measures.find((m) => m.index === (loop?.[0] ?? 1)) ?? song.measures[0];
+    const from = song.measures.find((m) => m.index === (range?.[0] ?? firstBar)) ?? song.measures[0];
     const lastLoopBar = loop ? song.measures.find((m) => m.index === loop[1]) : undefined;
-    const rangeStartBeat = firstBar?.startBeats ?? 0;
+    const rangeStartBeat = from?.startBeats ?? 0;
     const rangeEndBeat = lastLoopBar ? lastLoopBar.startBeats + lastLoopBar.lengthBeats : Infinity;
-    const { beatsPerBar, clickMs, clicks } = countInOf(firstBar, bpm);
+    const { beatsPerBar, clickMs, clicks } = countInOf(from, bpm);
     getAudioContext(); // unlock audio inside the click handler
     const now = Math.max(performance.now(), notBefore);
     const countInMs = mode === 'playalong' ? clicks * clickMs : 0;
@@ -368,7 +374,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     setColourEpoch((x) => x + 1);
     setMessage(undefined);
     const recorder = createSessionRecorder(song.id, settings);
-    const client = createMatcherClient(song, settings, { timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + (getMidi().getSnapshot().remote ? LINK_GRACE_MS : 40) }, (r, s) => {
+    const client = createMatcherClient(song, settings, { startMeasure: from?.index, timingWindowScale: app.timingWindowScale, missGraceMs: app.latencyMs + (getMidi().getSnapshot().remote ? LINK_GRACE_MS : 40) }, (r, s) => {
       if (runRef.current === run) onUpdate(r, s); // late updates of an ended run are not for the next one
     });
     const run: Running = {
@@ -409,13 +415,37 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
     };
     run.raf = requestAnimationFrame(loopFn);
     setRunning(true);
-  }, [mode, hands, tempoPct, loop, song, metronomeOn, onUpdate]);
+  }, [mode, hands, tempoPct, loop, range, firstBar, song, metronomeOn, onUpdate]);
   const startRef = useRef(start);
   const goalRef = useRef({ task, speedUp, need: runsNeeded, cleanRuns });
   useEffect(() => {
     startRef.current = start;
     goalRef.current = { ...goalRef.current, task, speedUp };
   });
+
+  /** Go on from this bar, in every mode. A run in progress is saved; the next one starts there. */
+  const goToFollow = follow.goTo;
+  const goToBar = (bar: number) => {
+    if (task) {
+      setMessage(`This task stays on bars ${task.measures[0]}–${task.measures[1]}. Clear it to go elsewhere.`);
+      return;
+    }
+    const to = positionAtBar(song, hands, bar)?.measure;
+    if (to === undefined) return; // only rests from here on
+    setMessage(undefined);
+    void stop({ abandoned: true });
+    setStartBar(to);
+    if (loop) {
+      // the loop moves along and keeps its length
+      setLoopA(to);
+      setLoopB(Math.min(lastBar, to + loop[1] - loop[0]));
+    }
+    goToFollow(to);
+  };
+  const backToTop = () => {
+    goToBar(firstBar);
+    setShowCursor((x) => x + 1);
+  };
 
   // The player has stopped: end the run, so the next one can begin with the opening chord.
   useEffect(() => {
@@ -509,7 +539,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
   const live = pianoLive(midi);
   const midiMessage = midiStatusMessage(midi);
 
-  const opening = useMemo(() => openingPitches(song, hands, loop), [song, hands, loop]);
+  const opening = useMemo(() => openingPitches(song, hands, range), [song, hands, range]);
 
   const setup = (
     <>
@@ -668,6 +698,7 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
           </p>
         </div>
         <div className="pr-tools">
+          <button type="button" className="pr-btn" onClick={backToTop} disabled={!!task} title="Back to the first bar">Back to top</button>
           {view !== 'roll' && (
             <div className="pr-seg" role="group" aria-label="Size of the music">
               <button type="button" aria-label="Smaller music" title="Smaller music" disabled={zoom <= ZOOM_MIN} onClick={() => zoomBy(-ZOOM_STEP)}>−</button>
@@ -699,10 +730,12 @@ export function PracticeScreen({ song, initialSettings, onSessionSaved, onNote, 
           noteStatus={followMode ? follow.noteStatus : noteStatus}
           wrongNotes={followMode ? undefined : wrongNotes}
           colourEpoch={followMode ? -1 - follow.colourEpoch : colourEpoch}
+          onPickBar={goToBar}
+          showCursor={showCursor}
         />
       )}
       {(view === 'roll' || view === 'both') && (
-        <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} />
+        <PianoRollView song={song} hands={hands} getFrame={getFrame} loop={followMode ? undefined : loop} onPickBar={goToBar} />
       )}
     </div>
   );
@@ -754,7 +787,7 @@ function Stat({ label, value, kind, big }: { label: string; value: number | stri
 function BarResults({ passes }: { passes: BarPass[] }) {
   const shown = passes.slice(-12).reverse();
   if (!shown.length) {
-    return <p className="pr-hint">Play from anywhere in the piece. Each bar is marked once you move on to the next one.</p>;
+    return <p className="pr-hint">Play from anywhere, or tap a bar to go there. Each bar is marked once you move on to the next one.</p>;
   }
   return (
     <ol className="pr-bars" aria-label="Bar results" data-testid="bar-results">

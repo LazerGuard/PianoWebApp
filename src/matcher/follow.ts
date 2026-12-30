@@ -129,6 +129,11 @@ export type Follower = {
   onNote(n: PlayedNote, playedIndex?: number): FollowState;
   /** Closes the open segment after SILENCE_CLOSE_MS of silence. */
   tick(nowMs: number): FollowState;
+  /**
+   * The player chose to go on from this bar: what is open is scored, the position moves there, and the next
+   * notes are looked for there first (also when the same music stands elsewhere).
+   */
+  goTo(measure: number): FollowState;
   /** Score everything still open (end of session). */
   finish(): FollowState;
   readonly state: FollowState;
@@ -168,6 +173,15 @@ type Segment = {
   shift: number; // chosen place minus the tracker's place (another copy of a repeated passage)
 };
 const newSegment = (): Segment => ({ notes: [], ctx: [], shift: 0 });
+
+/** The position just before the first note at or after the start of a bar; undefined if nothing is played from there on. */
+export function positionAtBar(song: Song, hands: HandsSetting, measure: number): FollowPosition | undefined {
+  const notes = playableNotes(song, hands).filter((n) => n.measure >= measure);
+  if (!notes.length) return undefined;
+  const beat = Math.min(...notes.map((n) => n.onsetBeats));
+  const chord = notes.filter((n) => n.onsetBeats - beat < 1e-6);
+  return { measure: chord[0].measure, beat, nextBeat: beat, expected: [...new Set(chord.map((n) => n.pitch))].sort((a, b) => a - b) };
+}
 
 export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   const hands = opts.hands ?? 'both';
@@ -212,9 +226,11 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   };
 
   let track = opts.track;
+  let resetTrack = () => {};
   if (!track) {
     const tracker: Tracker = createTracker(buildIndex([song]), { stickyReport: false, ...opts.tracker, songId: song.id, hands: hands === 'both' ? undefined : hands });
     track = (n) => tracker.onNote(n);
+    resetTrack = () => tracker.reset();
   }
 
   const finals: BarPass[] = [];
@@ -233,6 +249,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   // ev: the last shown place reached on clear evidence (two matching chords in a row, or a confirmed jump);
   // a jump is looked for in the chords played since then.
   let shown: { chord: number; event: number; ms: number; locked: boolean; ev: { chord: number; ms: number } } | undefined;
+  // The bar the player chose (see goTo), until a bar has been scored from there.
+  let goal: { measure: number; chord: number; event: number; finals: number } | undefined;
   let eventNo = 0; // played chords (notes within CHORD_MS of the previous one are one chord)
   const recent: PlayedNote[] = []; // the latest played notes, for jumpPlace
 
@@ -390,7 +408,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       const startBar = S[first.s].measure;
       const endBeat = S[j - 1].onsetBeats;
       let rank: number;
-      if (prevLast !== undefined && startBar === prevLast + 1) rank = 0;
+      if (goal && startBar === goal.measure) rank = -1;
+      else if (prevLast !== undefined && startBar === prevLast + 1) rank = 0;
       else if (prevLast !== undefined && startBar <= prevLast) rank = 1 + (prevLast - startBar) / 1e4;
       else if (Math.abs(endBeat - trackBeat) <= END_SLACK_BEATS) rank = 2;
       else rank = 3;
@@ -401,7 +420,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     cands.sort((a, b) => a.rank - b.rank || b.score - a.score || a.endBeat - b.endBeat);
     const bestPlace = cands.filter((c) => c.score >= best - 1e-6).sort((a, b) => a.rank - b.rank || a.endBeat - b.endBeat)[0];
     const pick = cands[0].rank < 3 ? cands[0] : bestPlace;
-    const tied = cands.some((c) => Math.abs(c.endBeat - pick.endBeat) > 0.75);
+    const chosen = pick.rank < 0 && pick.score >= best - 1e-6;
+    const tied = !chosen && cands.some((c) => Math.abs(c.endBeat - pick.endBeat) > 0.75);
     return { endBeat: pick.endBeat, tied, score: best };
   };
 
@@ -726,6 +746,8 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
     if (!shown || !shown.locked) {
       // still locking on: follow the alignment freely until it has matched a few chords in a row
       const all = trailingRun(P, al, -Infinity);
+      // (a wrong first note does not lead away from the bar the player chose)
+      if (goal && !shown && all.n < JUMP_CONFIRM_EVENTS && (raw < goal.chord || raw > goal.chord + eventNo - goal.event)) return undefined;
       return accept(raw, all.n >= JUMP_CONFIRM_EVENTS && all.end === raw);
     }
     const cs = shown.chord;
@@ -953,6 +975,7 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   const onNote = (note: PlayedNote, playedIndex?: number): FollowState => {
     const idx = playedIndex ?? count;
     count++;
+    if (goal && finals.length > goal.finals) goal = undefined;
     if (lastNoteMs !== undefined && note.onMs - lastNoteMs >= silenceLimit() && (seg.notes.length || seg.firstBar !== undefined)) closeSegment();
     if (lastNoteMs === undefined || note.onMs - lastNoteMs > CHORD_MS) eventNo++;
     recent.push(note);
@@ -985,6 +1008,20 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
       return publish();
     }
     return state;
+  };
+
+  const goTo = (measure: number): FollowState => {
+    const target = positionAtBar(song, hands, measure);
+    if (!target) return state;
+    if (seg.notes.length || seg.firstBar !== undefined) closeSegment();
+    resetTrack();
+    shown = undefined;
+    here = undefined;
+    prevPlayed = undefined;
+    recent.length = 0;
+    goal = { measure: target.measure, chord: chordAtBeat(target.beat), event: eventNo, finals: finals.length };
+    position = target;
+    return publish();
   };
 
   const finish = (): FollowState => {
@@ -1040,6 +1077,7 @@ export function createFollower(song: Song, opts: FollowOptions = {}): Follower {
   return {
     onNote: onNoteTimed,
     tick,
+    goTo,
     finish,
     get state() { return state; },
     records,

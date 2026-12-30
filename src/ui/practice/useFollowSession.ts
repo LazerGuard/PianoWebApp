@@ -3,7 +3,7 @@
 // SESSION_END_MS of silence (or when the song, the hands or the mode change, or the screen closes).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HandsSetting, MatchResultKind, Session, Song } from '../../core/types';
-import { createFollower, followTotals, recordsOf, SESSION_END_MS, withoutAbsentHand, type BarPass, type Follower, type FollowPosition } from '../../matcher/follow';
+import { createFollower, followTotals, positionAtBar, recordsOf, SESSION_END_MS, withoutAbsentHand, type BarPass, type Follower, type FollowPosition } from '../../matcher/follow';
 import { createSessionRecorder, saveSession, type SessionRecorder } from '../../matcher/session';
 import type { InputEvent } from '../../midi/events';
 import { carriedAwaySince } from './carryOver';
@@ -29,6 +29,8 @@ export type FollowSession = {
   /** A session is being recorded. */
   active: boolean;
   clearMarks(): void;
+  /** Go on from this bar: the next notes are looked for there. */
+  goTo(measure: number): void;
   /** Save the running session now. */
   end(): Promise<void>;
 };
@@ -41,6 +43,8 @@ export function useFollowSession(
   onError: (msg: string) => void,
 ): FollowSession {
   const liveRef = useRef<Live | null>(null);
+  // The bar the player chose; kept for the next session when nothing has been played since (used: something has).
+  const goalRef = useRef<{ measure: number; used: boolean } | undefined>(undefined);
   const lastNoteAt = useRef(0); // performance.now() of the last note
   const [history, setHistory] = useState<BarPass[]>([]); // final passes of ended sessions
   const [current, setCurrent] = useState<BarPass[]>([]);
@@ -63,6 +67,7 @@ export function useFollowSession(
     const live = liveRef.current;
     if (!live) return;
     liveRef.current = null;
+    if (goalRef.current?.used) goalRef.current = undefined;
     setActive(false);
     const st = live.follower.finish();
     // what was played since another song was recognised belongs to that song
@@ -103,8 +108,10 @@ export function useFollowSession(
           const recorder = createSessionRecorder(song.id, { mode: 'free', hands, tempoPct: 100 });
           live = { follower: createFollower(song, { hands }), recorder };
           liveRef.current = live;
+          if (goalRef.current) live.follower.goTo(goalRef.current.measure);
           setActive(true);
         }
+        if (goalRef.current) goalRef.current.used = true;
         const idx = live.recorder.addNoteOn(e.note);
         lastNoteAt.current = performance.now();
         const st = live.follower.onNote(e.note, idx);
@@ -118,6 +125,15 @@ export function useFollowSession(
     },
     [song, hands],
   );
+
+  const goTo = useCallback((measure: number) => {
+    const target = positionAtBar(song, hands, measure);
+    if (!target) return;
+    goalRef.current = { measure, used: false };
+    const live = liveRef.current;
+    if (live) setCurrent(live.follower.goTo(measure).passes);
+    setPosition(target);
+  }, [song, hands]);
 
   // Close bars after a silence, end the session after a long one.
   useEffect(() => {
@@ -166,5 +182,5 @@ export function useFollowSession(
   const totals = useMemo(() => followTotals(passes), [passes]);
   const clearMarks = useCallback(() => setClearedAt(performance.now()), []);
 
-  return { input, passes, noteStatus, colourEpoch, position, totals, scoredHands, active, clearMarks, end };
+  return { input, passes, noteStatus, colourEpoch, position, totals, scoredHands, active, clearMarks, goTo, end };
 }
